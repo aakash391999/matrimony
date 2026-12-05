@@ -53,7 +53,12 @@ import type {
   UserProfile,
   UserRole,
 } from './types/vowelle';
-import { buildHashPath, calculateProfileCompletion, parseLocationToRoute } from './utils/matchmaking';
+import {
+  buildHashPath,
+  calculateProfileCompletion,
+  getTierEntitlements,
+  parseLocationToRoute,
+} from './utils/matchmaking';
 import { AdminPanelScreen } from './components/admin/AdminPanelScreen';
 import { AiMatchAssistantScreen } from './components/ai/AiMatchAssistantScreen';
 import { SignInModal } from './components/auth/SignInModal';
@@ -553,6 +558,20 @@ export default function App() {
       const current = interestMap[profileId] ?? 'none';
 
       if (current === 'none') {
+        const weeklyLimit = getTierEntitlements(userRef.current.membershipTier).weeklyInterestsLimit;
+        if (weeklyLimit !== null) {
+          const activeSentCount = Object.values(interestMap).filter(
+            (st) => st === 'sent' || st === 'mutual'
+          ).length;
+          if (activeSentCount >= weeklyLimit) {
+            addToast(
+              `Essential plan allows up to ${weeklyLimit} active interests. Upgrade to Premium for unlimited interests.`,
+              'burgundy'
+            );
+            navigate('app', activeTab, { kind: 'membership' });
+            return;
+          }
+        }
         setInterestMap((prev) => ({ ...prev, [profileId]: 'sent' }));
         if (firebaseUser) {
           try {
@@ -950,6 +969,7 @@ export default function App() {
               ) : subView.kind === 'membership' ? (
                 <MembershipScreen
                   currentTier={user.membershipTier}
+                  userCountry={user.country}
                   isAuthenticated={Boolean(firebaseUser)}
                   onSelectTier={(tier: MembershipTierId) => {
                     const next = { ...userRef.current, membershipTier: tier };
@@ -963,10 +983,12 @@ export default function App() {
                 <AiMatchAssistantScreen
                   profiles={visibleProfiles}
                   interestMap={interestMap}
+                  membershipTier={user.membershipTier}
                   onBack={() => navigate('app', activeTab, { kind: 'none' })}
                   onOpenProfile={(profileId) =>
                     navigate('app', activeTab, { kind: 'profile-detail', profileId })
                   }
+                  onOpenMembership={() => navigate('app', activeTab, { kind: 'membership' })}
                   onSendStarterToChat={(profileId, text) => {
                     const target = visibleProfiles.find((p) => p.id === profileId);
                     void (async () => {
@@ -985,8 +1007,19 @@ export default function App() {
                   members={familyMembers}
                   introRequests={familyIntros}
                   profiles={visibleProfiles}
+                  membershipTier={user.membershipTier}
                   onBack={() => navigate('app', activeTab, { kind: 'none' })}
+                  onOpenMembership={() => navigate('app', activeTab, { kind: 'membership' })}
                   onInviteMember={(member) => {
+                    const maxMembers = getTierEntitlements(userRef.current.membershipTier).maxFamilyMembers;
+                    if (maxMembers !== null && familyMembers.length >= maxMembers) {
+                      addToast(
+                        `Your ${userRef.current.membershipTier} plan allows up to ${maxMembers} family member${maxMembers === 1 ? '' : 's'}. Upgrade to add more.`,
+                        'burgundy'
+                      );
+                      navigate('app', activeTab, { kind: 'membership' });
+                      return;
+                    }
                     const newMember: FamilyMember = {
                       ...member,
                       id: `fam-${Date.now()}`,
@@ -1165,6 +1198,7 @@ export default function App() {
                   }
                   onToggleInterest={handleToggleInterest}
                   onToggleShortlist={handleToggleShortlist}
+                  onOpenMembership={() => navigate('app', 'search', { kind: 'membership' })}
                 />
               ) : activeTab === 'matches' ? (
                 <MatchesScreen

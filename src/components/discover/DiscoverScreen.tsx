@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { LayoutGrid, List, Sparkles, Users } from 'lucide-react';
+import { Lock, LayoutGrid, List, Sparkles, Users } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import type {
   DiscoverCategory,
@@ -9,7 +9,7 @@ import type {
   SubView,
   UserProfile,
 } from '../../types/vowelle';
-import { calculateProfileCompletion } from '../../utils/matchmaking';
+import { calculateProfileCompletion, getTierEntitlements } from '../../utils/matchmaking';
 import { ProfileCard } from '../cards/ProfileCard';
 import { EmptyState, ProfileCompletionCard } from '../ui/Primitives';
 
@@ -55,13 +55,21 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
   ];
 
   const completion = calculateProfileCompletion(user);
+  const entitlements = getTierEntitlements(user.membershipTier);
 
-  const visibleProfiles = profiles.filter((p) => {
+  const filteredProfiles = profiles.filter((p) => {
     if (category === 'new') return p.isNew;
     if (category === 'featured') return p.isFeatured;
     if (category === 'active') return p.recentlyActive;
     return true;
   });
+
+  const dailyLimit =
+    category === 'daily' ? entitlements.dailyRecommendationsLimit : null;
+  const visibleProfiles =
+    dailyLimit !== null ? filteredProfiles.slice(0, dailyLimit) : filteredProfiles;
+  const hiddenByTierCount =
+    dailyLimit !== null ? Math.max(0, filteredProfiles.length - dailyLimit) : 0;
 
   const firstName = (user.name || t('common.member')).split(' ')[0];
 
@@ -222,6 +230,31 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({
               onToggleShortlist={onToggleShortlist}
             />
           ))}
+        </div>
+      )}
+
+      {hiddenByTierCount > 0 && (
+        <div className="p-5 rounded-2xl bg-white border border-[#D4AF37]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-full bg-[#FAF4F4] flex items-center justify-center shrink-0">
+              <Lock className="w-4 h-4 text-[#B8001F]" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-[#240A0E]">
+                {hiddenByTierCount} more curated dossiers available today
+              </p>
+              <p className="text-xs text-[#6B4C51] mt-0.5">
+                Essential plan includes up to 5 daily recommendations. Upgrade to Premium for unlimited daily dossiers.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenSubView({ kind: 'membership' })}
+            className="min-h-[42px] px-4 rounded-xl bg-[#B8001F] text-white text-xs font-semibold hover:bg-[#8F0018] cursor-pointer shrink-0"
+          >
+            Upgrade to Premium
+          </button>
         </div>
       )}
     </div>

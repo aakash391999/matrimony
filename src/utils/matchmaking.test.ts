@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { BUILTIN_TRANSLATIONS, EN_TRANSLATIONS } from '../i18n/translations';
 import {
   buildHashPath,
   calculateProfileCompletion,
@@ -9,6 +10,8 @@ import {
   filterProfiles,
   formatHeightDisplay,
   formatMembershipPrice,
+  getCurrencyForCountry,
+  getTierEntitlements,
   parseLocationToRoute,
   validateOnboardingStep,
 } from './matchmaking';
@@ -233,6 +236,54 @@ test('formatMembershipPrice computes discounts and currency conversions cleanly'
 
   const monthlyInr = formatMembershipPrice(100, 'INR', 'monthly');
   assert.equal(monthlyInr.formatted, '₹8,400');
+});
+
+test('getCurrencyForCountry maps India to INR and international countries to GBP/EUR/USD', () => {
+  assert.equal(getCurrencyForCountry('India'), 'INR');
+  assert.equal(getCurrencyForCountry('india'), 'INR');
+  assert.equal(getCurrencyForCountry('United Kingdom'), 'GBP');
+  assert.equal(getCurrencyForCountry('UK'), 'GBP');
+  assert.equal(getCurrencyForCountry('Germany'), 'EUR');
+  assert.equal(getCurrencyForCountry('France'), 'EUR');
+  assert.equal(getCurrencyForCountry('United States'), 'USD');
+  assert.equal(getCurrencyForCountry('United Arab Emirates'), 'USD');
+  assert.equal(getCurrencyForCountry(''), 'USD');
+});
+
+test('getTierEntitlements enforces limits for essential, premium, and elite plans', () => {
+  const essential = getTierEntitlements('essential');
+  assert.equal(essential.dailyRecommendationsLimit, 5);
+  assert.equal(essential.weeklyInterestsLimit, 3);
+  assert.equal(essential.hasAdvancedSearchFilters, false);
+  assert.equal(essential.hasFullAiInsights, false);
+  assert.equal(essential.maxFamilyMembers, 1);
+  assert.equal(essential.hasInvisibleMode, false);
+
+  const premium = getTierEntitlements('premium');
+  assert.equal(premium.dailyRecommendationsLimit, null);
+  assert.equal(premium.weeklyInterestsLimit, null);
+  assert.equal(premium.hasAdvancedSearchFilters, true);
+  assert.equal(premium.hasFullAiInsights, true);
+  assert.equal(premium.maxFamilyMembers, 5);
+  assert.equal(premium.hasInvisibleMode, false);
+
+  const elite = getTierEntitlements('elite');
+  assert.equal(elite.dailyRecommendationsLimit, null);
+  assert.equal(elite.weeklyInterestsLimit, null);
+  assert.equal(elite.hasAdvancedSearchFilters, true);
+  assert.equal(elite.hasFullAiInsights, true);
+  assert.equal(elite.maxFamilyMembers, null);
+  assert.equal(elite.hasInvisibleMode, true);
+  assert.equal(elite.hasConciergeDirect, true);
+});
+
+test('all built-in i18n language packs have 100% key parity with EN_TRANSLATIONS', () => {
+  const enKeys = Object.keys(EN_TRANSLATIONS);
+  assert.ok(enKeys.length >= 500);
+  for (const [lang, dict] of Object.entries(BUILTIN_TRANSLATIONS)) {
+    const missing = enKeys.filter((k) => !(dict as Record<string, string>)[k]);
+    assert.equal(missing.length, 0, `${lang} is missing keys: ${missing.slice(0, 5).join(', ')}`);
+  }
 });
 
 test('parseLocationToRoute supports autostart, nested profile routes, and tabs', () => {

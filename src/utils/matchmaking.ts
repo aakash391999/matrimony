@@ -3,6 +3,7 @@ import type {
   AuthTab,
   BillingCycle,
   CurrencyCode,
+  MembershipTierId,
   OnboardingDraft,
   Profile,
   SearchCompatibilityResult,
@@ -493,6 +494,129 @@ const BILLING_DISCOUNTS: Record<BillingCycle, { factor: number; suffix: string; 
   quarterly: { factor: 0.88, suffix: '/ month', label: 'Billed quarterly (12% savings)' },
   annual: { factor: 0.75, suffix: '/ month', label: 'Billed annually (25% savings)' },
 };
+
+const EUROZONE_COUNTRIES = new Set([
+  'austria',
+  'belgium',
+  'cyprus',
+  'estonia',
+  'finland',
+  'france',
+  'germany',
+  'greece',
+  'ireland',
+  'italy',
+  'latvia',
+  'lithuania',
+  'luxembourg',
+  'malta',
+  'netherlands',
+  'portugal',
+  'slovakia',
+  'slovenia',
+  'spain',
+]);
+
+const UK_COUNTRIES = new Set([
+  'uk',
+  'u.k.',
+  'united kingdom',
+  'great britain',
+  'england',
+  'scotland',
+  'wales',
+  'northern ireland',
+]);
+
+export function getCurrencyForCountry(country?: string | null): CurrencyCode {
+  const normalized = (country ?? '').trim().toLowerCase();
+  if (!normalized) return 'USD';
+  if (normalized === 'india' || normalized === 'in' || normalized === 'bharat') {
+    return 'INR';
+  }
+  if (UK_COUNTRIES.has(normalized)) {
+    return 'GBP';
+  }
+  if (EUROZONE_COUNTRIES.has(normalized)) {
+    return 'EUR';
+  }
+  return 'USD';
+}
+
+export function detectDefaultCountry(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    if (tz === 'Asia/Kolkata' || tz === 'Asia/Calcutta') return 'India';
+    if (tz === 'Europe/London') return 'United Kingdom';
+    if (
+      tz.startsWith('Europe/Paris') ||
+      tz.startsWith('Europe/Berlin') ||
+      tz.startsWith('Europe/Rome') ||
+      tz.startsWith('Europe/Madrid') ||
+      tz.startsWith('Europe/Amsterdam')
+    ) {
+      return 'Germany';
+    }
+    if (typeof navigator !== 'undefined' && navigator.language === 'en-IN') {
+      return 'India';
+    }
+  } catch {
+    // Fallback below
+  }
+  return 'United States';
+}
+
+export interface TierEntitlements {
+  tier: MembershipTierId;
+  dailyRecommendationsLimit: number | null;
+  weeklyInterestsLimit: number | null;
+  hasAdvancedSearchFilters: boolean;
+  hasFullAiInsights: boolean;
+  maxFamilyMembers: number | null;
+  hasPhotoProtection: boolean;
+  hasInvisibleMode: boolean;
+  hasConciergeDirect: boolean;
+}
+
+export function getTierEntitlements(tier: MembershipTierId): TierEntitlements {
+  if (tier === 'elite') {
+    return {
+      tier: 'elite',
+      dailyRecommendationsLimit: null,
+      weeklyInterestsLimit: null,
+      hasAdvancedSearchFilters: true,
+      hasFullAiInsights: true,
+      maxFamilyMembers: null,
+      hasPhotoProtection: true,
+      hasInvisibleMode: true,
+      hasConciergeDirect: true,
+    };
+  }
+  if (tier === 'premium') {
+    return {
+      tier: 'premium',
+      dailyRecommendationsLimit: null,
+      weeklyInterestsLimit: null,
+      hasAdvancedSearchFilters: true,
+      hasFullAiInsights: true,
+      maxFamilyMembers: 5,
+      hasPhotoProtection: true,
+      hasInvisibleMode: false,
+      hasConciergeDirect: false,
+    };
+  }
+  return {
+    tier: 'essential',
+    dailyRecommendationsLimit: 5,
+    weeklyInterestsLimit: 3,
+    hasAdvancedSearchFilters: false,
+    hasFullAiInsights: false,
+    maxFamilyMembers: 1,
+    hasPhotoProtection: false,
+    hasInvisibleMode: false,
+    hasConciergeDirect: false,
+  };
+}
 
 export function formatMembershipPrice(
   usdMonthly: number,

@@ -1,25 +1,31 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Check, Copy, Info, MessageSquare, Sparkles } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Info, Lock, MessageSquare, Sparkles } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import type { InterestStatus, Profile } from '../../types/vowelle';
+import type { InterestStatus, MembershipTierId, Profile } from '../../types/vowelle';
+import { getTierEntitlements } from '../../utils/matchmaking';
 import { EditorialImage, VerificationBadge } from '../ui/Primitives';
 
 interface AiMatchAssistantScreenProps {
   profiles: Profile[];
   interestMap: Record<string, InterestStatus>;
+  membershipTier?: MembershipTierId;
   onBack: () => void;
   onOpenProfile: (profileId: string) => void;
   onSendStarterToChat: (profileId: string, starterText: string) => void;
+  onOpenMembership?: () => void;
 }
 
 export const AiMatchAssistantScreen: React.FC<AiMatchAssistantScreenProps> = ({
   profiles,
   interestMap,
+  membershipTier = 'premium',
   onBack,
   onOpenProfile,
   onSendStarterToChat,
+  onOpenMembership,
 }) => {
   const { t } = useLanguage();
+  const hasFullAiInsights = getTierEntitlements(membershipTier).hasFullAiInsights;
   const sortedProfiles = [...profiles].sort(
     (a, b) => b.compatibilityScore - a.compatibilityScore
   );
@@ -142,21 +148,42 @@ export const AiMatchAssistantScreen: React.FC<AiMatchAssistantScreenProps> = ({
 
           <div className="space-y-4">
             <h3 className="font-editorial text-lg text-[#240A0E]">{t('ai.compatibilityBreakdown')}</h3>
-            {selectedProfile.compatibilityBreakdown.map((dim) => (
-              <div key={dim.label} className="space-y-1.5">
-                <div className="flex items-baseline justify-between text-sm">
-                  <span className="font-medium text-[#240A0E]">{dim.label}</span>
-                  <span className="text-[#B8001F] font-medium tabular-nums">{dim.score}%</span>
+            {hasFullAiInsights ? (
+              selectedProfile.compatibilityBreakdown.map((dim) => (
+                <div key={dim.label} className="space-y-1.5">
+                  <div className="flex items-baseline justify-between text-sm">
+                    <span className="font-medium text-[#240A0E]">{dim.label}</span>
+                    <span className="text-[#B8001F] font-medium tabular-nums">{dim.score}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-[#FAF4F4] overflow-hidden">
+                    <div
+                      className="h-full bg-[#D4AF37] transition-all duration-300"
+                      style={{ width: `${dim.score}%` }}
+                    />
+                  </div>
+                  <p className="text-xs text-[#6B4C51] leading-relaxed">{dim.note}</p>
                 </div>
-                <div className="w-full h-2 rounded-full bg-[#FAF4F4] overflow-hidden">
-                  <div
-                    className="h-full bg-[#D4AF37] transition-all duration-300"
-                    style={{ width: `${dim.score}%` }}
-                  />
+              ))
+            ) : (
+              <div className="p-4 rounded-xl bg-[#FAF4F4] border border-[#D4AF37]/40 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#B8001F]">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>Full AI Breakdown (Premium Feature)</span>
                 </div>
-                <p className="text-xs text-[#6B4C51] leading-relaxed">{dim.note}</p>
+                <p className="text-xs text-[#6B4C51] leading-relaxed">
+                  Essential plan shows your summary score ({selectedProfile.compatibilityScore}%). Upgrade to Premium for dimension-by-dimension compatibility & AI conversation starters.
+                </p>
+                {onOpenMembership && (
+                  <button
+                    type="button"
+                    onClick={onOpenMembership}
+                    className="w-full min-h-[40px] rounded-xl bg-[#B8001F] text-white text-xs font-semibold hover:bg-[#8F0018] cursor-pointer"
+                  >
+                    Upgrade to Premium
+                  </button>
+                )}
               </div>
-            ))}
+            )}
           </div>
 
           <button

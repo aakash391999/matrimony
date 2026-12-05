@@ -30,10 +30,16 @@ import {
   mergeMasterDataWithProfiles,
 } from '../../services/masterDataService';
 import type {
+  CurrencyCode,
   MasterDataMap,
   Profile,
   QuickHeroSearchCriteria,
 } from '../../types/vowelle';
+import {
+  detectDefaultCountry,
+  formatMembershipPrice,
+  getCurrencyForCountry,
+} from '../../utils/matchmaking';
 import { LuxuryNavbar } from '../layout/Navigation';
 import { BrandCrest, EditorialImage, Modal, VerificationBadge } from '../ui/Primitives';
 
@@ -92,6 +98,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   userName,
 }) => {
   const { t } = useLanguage();
+  const [landingCurrency, setLandingCurrency] = useState<CurrencyCode>(() =>
+    getCurrencyForCountry(detectDefaultCountry())
+  );
   const [infoModal, setInfoModal] = useState<{ title: string; content: string } | null>(null);
   const [lookingFor, setLookingFor] = useState<'Bride' | 'Groom'>('Bride');
   const [ageMin, setAgeMin] = useState<number>(21);
@@ -991,18 +1000,53 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {t('membership.title')}
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={onOpenMembershipInApp}
-                className="self-start sm:self-auto min-h-[44px] inline-flex items-center gap-2 text-sm font-semibold text-[#B8001F] hover:underline cursor-pointer"
-              >
-                <span>{t('membership.compare')}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <div
+                  role="group"
+                  aria-label="Membership region currency"
+                  className="inline-flex items-center p-1 rounded-xl bg-white border border-[#F0E2E4]"
+                >
+                  {(
+                    [
+                      { code: 'INR' as const, label: 'India (₹)' },
+                      { code: 'USD' as const, label: 'Global ($)' },
+                      { code: 'GBP' as const, label: 'UK (£)' },
+                      { code: 'EUR' as const, label: 'Europe (€)' },
+                    ]
+                  ).map((item) => (
+                    <button
+                      key={item.code}
+                      type="button"
+                      onClick={() => setLandingCurrency(item.code)}
+                      className={`min-h-[36px] px-2.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                        landingCurrency === item.code
+                          ? 'bg-[#240A0E] text-white'
+                          : 'text-[#6B4C51] hover:text-[#240A0E]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenMembershipInApp}
+                  className="self-start sm:self-auto min-h-[44px] inline-flex items-center gap-2 text-sm font-semibold text-[#B8001F] hover:underline cursor-pointer"
+                >
+                  <span>{t('membership.compare')}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {MEMBERSHIP_PLANS.map((plan) => (
+              {MEMBERSHIP_PLANS.map((plan) => {
+                const formattedPrice = formatMembershipPrice(
+                  plan.usdMonthly,
+                  landingCurrency,
+                  'monthly'
+                );
+                return (
                 <div
                   key={plan.id}
                   className={`rounded-2xl p-7 border flex flex-col justify-between ${
@@ -1026,7 +1070,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <h3 className="font-editorial text-2xl mt-1">{plan.name}</h3>
                       </div>
                       <p className="font-editorial text-xl tabular-nums">
-                        {plan.usdMonthly === 0 ? 'Free' : `$${plan.usdMonthly}/mo`}
+                        {plan.usdMonthly === 0 ? 'Free' : `${formattedPrice.formatted}/mo`}
                       </p>
                     </div>
                     <p
@@ -1060,7 +1104,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     {plan.ctaLabel}
                   </button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </section>

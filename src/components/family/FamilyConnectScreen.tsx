@@ -10,13 +10,15 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import type { FamilyIntroRequest, FamilyMember, Profile } from '../../types/vowelle';
+import type { FamilyIntroRequest, FamilyMember, MembershipTierId, Profile } from '../../types/vowelle';
+import { getTierEntitlements } from '../../utils/matchmaking';
 import { FormField, Modal } from '../ui/Primitives';
 
 interface FamilyConnectScreenProps {
   members: FamilyMember[];
   introRequests: FamilyIntroRequest[];
   profiles: Profile[];
+  membershipTier?: MembershipTierId;
   onBack: () => void;
   onInviteMember: (member: Omit<FamilyMember, 'id' | 'status'>) => void;
   onUpdatePermission: (
@@ -26,19 +28,25 @@ interface FamilyConnectScreenProps {
   ) => void;
   onUpdateIntroStatus: (introId: string, status: FamilyIntroRequest['status']) => void;
   onScheduleIntro: (intro: Omit<FamilyIntroRequest, 'id' | 'status'>) => void;
+  onOpenMembership?: () => void;
 }
 
 export const FamilyConnectScreen: React.FC<FamilyConnectScreenProps> = ({
   members,
   introRequests,
   profiles,
+  membershipTier = 'premium',
   onBack,
   onInviteMember,
   onUpdatePermission,
   onUpdateIntroStatus,
   onScheduleIntro,
+  onOpenMembership,
 }) => {
   const { t } = useLanguage();
+  const entitlements = getTierEntitlements(membershipTier);
+  const atMemberLimit =
+    entitlements.maxFamilyMembers !== null && members.length >= entitlements.maxFamilyMembers;
   const [inviteOpen, setInviteOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
 
@@ -120,16 +128,31 @@ export const FamilyConnectScreen: React.FC<FamilyConnectScreenProps> = ({
               {t('family.eyebrow')}
             </p>
             <h1 className="font-editorial text-3xl sm:text-4xl text-[#240A0E]">{t('family.title')}</h1>
+            <p className="text-xs text-[#6B4C51]">
+              {entitlements.maxFamilyMembers === null
+                ? `${members.length} family members · Unlimited on Elite`
+                : `${members.length} / ${entitlements.maxFamilyMembers} family member${
+                    entitlements.maxFamilyMembers === 1 ? '' : 's'
+                  } included on ${membershipTier}`}
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setInviteOpen(true)}
+              onClick={() => {
+                if (atMemberLimit && onOpenMembership) {
+                  onOpenMembership();
+                  return;
+                }
+                setInviteOpen(true);
+              }}
               className="min-h-[44px] px-4 rounded-xl bg-[#240A0E] text-white text-xs sm:text-sm font-medium inline-flex items-center gap-2 hover:bg-[#3D1119] cursor-pointer whitespace-nowrap"
             >
               <UserPlus className="w-4 h-4" />
-              <span>{t('family.inviteMember')}</span>
+              <span>
+                {atMemberLimit ? 'Upgrade to Invite More' : t('family.inviteMember')}
+              </span>
             </button>
             <button
               type="button"

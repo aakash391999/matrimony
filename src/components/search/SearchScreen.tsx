@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowUpDown, RotateCcw, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { ArrowUpDown, Lock, RotateCcw, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
   createEmptyMasterDataMap,
@@ -18,6 +18,7 @@ import {
   DEFAULT_SEARCH_FILTERS,
   filterProfiles,
   formatHeightDisplay,
+  getTierEntitlements,
 } from '../../utils/matchmaking';
 import { ProfileCard } from '../cards/ProfileCard';
 import { BottomSheet, EmptyState } from '../ui/Primitives';
@@ -35,6 +36,7 @@ interface SearchScreenProps {
   onOpenProfile: (profileId: string) => void;
   onToggleInterest: (profileId: string) => void;
   onToggleShortlist: (profileId: string) => void;
+  onOpenMembership?: () => void;
 }
 
 function buildFilterOptions(
@@ -66,8 +68,10 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   onOpenProfile,
   onToggleInterest,
   onToggleShortlist,
+  onOpenMembership,
 }) => {
   const { t } = useLanguage();
+  const hasAdvancedFilters = getTierEntitlements(user.membershipTier).hasAdvancedSearchFilters;
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SearchSortOption>('compatibility');
   const [filters, setFilters] = useState<SearchFiltersState>(() => ({
@@ -242,6 +246,29 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
         </div>
       </div>
 
+      {/* Premium 11-Point Advanced Filters */}
+      {!hasAdvancedFilters && (
+        <div className="p-3.5 rounded-xl bg-[#FAF4F4] border border-[#D4AF37]/40 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#B8001F]">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>Premium 11-Point Filters</span>
+          </div>
+          <p className="text-[11px] text-[#6B4C51] leading-relaxed">
+            Essential plan includes Standard search (Query, Age). Upgrade to Premium to unlock Height, Heritage, Mother Tongue, Education, and Lifestyle filters.
+          </p>
+          {onOpenMembership && (
+            <button
+              type="button"
+              onClick={onOpenMembership}
+              className="w-full min-h-[36px] rounded-lg bg-[#B8001F] text-white text-xs font-semibold hover:bg-[#8F0018] cursor-pointer"
+            >
+              Unlock All 11 Criteria
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className={!hasAdvancedFilters ? 'opacity-50 pointer-events-none select-none space-y-5' : 'space-y-5'}>
       {/* Height Range */}
       <div className="space-y-2">
         <div className="flex items-center justify-between text-xs">
@@ -482,6 +509,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
             className="w-5 h-5 accent-[#B8001F] rounded cursor-pointer"
           />
         </label>
+      </div>
       </div>
     </div>
   );

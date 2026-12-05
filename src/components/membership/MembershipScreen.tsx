@@ -1,13 +1,28 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Check, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Building2,
+  Check,
+  CheckCircle2,
+  CreditCard,
+  Loader2,
+  Lock,
+  ShieldCheck,
+  Smartphone,
+} from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { MEMBERSHIP_COMPARISON_ROWS, MEMBERSHIP_PLANS } from '../../data/mockData';
 import type { BillingCycle, CurrencyCode, MembershipTierId } from '../../types/vowelle';
-import { formatMembershipPrice } from '../../utils/matchmaking';
+import {
+  detectDefaultCountry,
+  formatMembershipPrice,
+  getCurrencyForCountry,
+} from '../../utils/matchmaking';
 import { Modal } from '../ui/Primitives';
 
 interface MembershipScreenProps {
   currentTier: MembershipTierId;
+  userCountry?: string;
   isAuthenticated?: boolean;
   onSelectTier: (tier: MembershipTierId) => void;
   onBack: () => void;
@@ -17,14 +32,30 @@ const CURRENCIES: CurrencyCode[] = ['USD', 'EUR', 'GBP', 'INR'];
 
 export const MembershipScreen: React.FC<MembershipScreenProps> = ({
   currentTier,
+  userCountry,
   isAuthenticated = false,
   onSelectTier,
   onBack,
 }) => {
   const { t } = useLanguage();
-  const [currency, setCurrency] = useState<CurrencyCode>('USD');
+  const effectiveCountry = (userCountry ?? '').trim() || detectDefaultCountry();
+  const detectedCurrency = getCurrencyForCountry(effectiveCountry);
+  const [currency, setCurrency] = useState<CurrencyCode>(detectedCurrency);
+
+  useEffect(() => {
+    setCurrency(getCurrencyForCountry((userCountry ?? '').trim() || detectDefaultCountry()));
+  }, [userCountry]);
   const [billing, setBilling] = useState<BillingCycle>('annual');
   const [pendingTier, setPendingTier] = useState<MembershipTierId | null>(null);
+  const [checkoutStep, setCheckoutStep] = useState<'method' | 'processing' | 'receipt'>('method');
+  const [paymentMethod, setPaymentMethod] = useState<'upi' | 'card' | 'netbanking'>('upi');
+  const [upiId, setUpiId] = useState('member@okhdfcbank');
+  const [selectedBank, setSelectedBank] = useState('HDFC Bank');
+  const [demoReceipt, setDemoReceipt] = useState<{
+    paymentId: string;
+    orderId: string;
+    methodLabel: string;
+  } | null>(null);
 
   const billingCycles: Array<{ id: BillingCycle; label: string }> = [
     { id: 'monthly', label: t('membership.monthly') },
@@ -33,6 +64,50 @@ export const MembershipScreen: React.FC<MembershipScreenProps> = ({
   ];
 
   const selectedPlan = MEMBERSHIP_PLANS.find((p) => p.id === pendingTier) ?? null;
+  const selectedPlanPrice = selectedPlan
+    ? formatMembershipPrice(selectedPlan.usdMonthly, currency, billing)
+    : null;
+
+  const openCheckoutForTier = (tierId: MembershipTierId) => {
+    setPendingTier(tierId);
+    setCheckoutStep('method');
+    setDemoReceipt(null);
+  };
+
+  const closeCheckoutModal = () => {
+    if (checkoutStep === 'processing') return;
+    setPendingTier(null);
+    setCheckoutStep('method');
+    setDemoReceipt(null);
+  };
+
+  const handleDemoPay = () => {
+    if (!selectedPlan) return;
+    if (selectedPlan.usdMonthly === 0) {
+      onSelectTier(selectedPlan.id);
+      closeCheckoutModal();
+      return;
+    }
+
+    setCheckoutStep('processing');
+    const suffix = Math.random().toString(36).slice(2, 10).toUpperCase();
+    const methodLabel =
+      paymentMethod === 'upi'
+        ? `UPI (${upiId.trim() || 'member@upi'})`
+        : paymentMethod === 'card'
+        ? 'Card (Visa •••• 4242)'
+        : `NetBanking (${selectedBank})`;
+
+    window.setTimeout(() => {
+      setDemoReceipt({
+        paymentId: `pay_demo_${suffix}`,
+        orderId: `order_demo_${suffix}`,
+        methodLabel,
+      });
+      setCheckoutStep('receipt');
+      onSelectTier(selectedPlan.id);
+    }, 900);
+  };
 
   return (
     <div className="space-y-8">
@@ -57,6 +132,13 @@ export const MembershipScreen: React.FC<MembershipScreenProps> = ({
             </h1>
             <p className="text-sm text-[#6B4C51] leading-relaxed">
               {t('membership.subtitle')}
+            </p>
+            <p className="text-xs font-medium text-[#B8001F] inline-flex items-center gap-1.5 pt-1">
+              <span>
+                {detectedCurrency === 'INR'
+                  ? `India Pricing (₹ INR) applied for ${effectiveCountry}`
+                  : `International Pricing (${currency}) applied for ${effectiveCountry}`}
+              </span>
             </p>
           </div>
 
@@ -191,7 +273,7 @@ export const MembershipScreen: React.FC<MembershipScreenProps> = ({
               <button
                 type="button"
                 disabled={isCurrent}
-                onClick={() => setPendingTier(plan.id)}
+                onClick={() => openCheckoutForTier(plan.id)}
                 className={`mt-8 w-full min-h-[48px] rounded-xl text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default ${
                   isElite
                     ? 'bg-[#D4AF37] text-white hover:bg-[#E5C55C]'
@@ -240,52 +322,206 @@ export const MembershipScreen: React.FC<MembershipScreenProps> = ({
         </div>
       </section>
 
-      {/* Upgrade Confirmation Modal */}
+      {/* Temporary Razorpay-style Checkout Modal */}
       <Modal
         open={Boolean(selectedPlan)}
-        onClose={() => setPendingTier(null)}
-        title={t('membership.switchTitle', { name: selectedPlan?.name ?? '' })}
-        subtitle={t('membership.switchSubtitle')}
+        onClose={closeCheckoutModal}
+        title={
+          checkoutStep === 'receipt'
+            ? 'Payment Receipt (Demo Preview)'
+            : t('membership.switchTitle', { name: selectedPlan?.name ?? '' })
+        }
+        subtitle={
+          checkoutStep === 'receipt'
+            ? 'Simulated Razorpay transaction completed'
+            : 'Temporary Razorpay Checkout Preview · Real gateway connects tomorrow'
+        }
         maxWidthClass="max-w-md"
       >
-        {selectedPlan && (
+        {selectedPlan && selectedPlanPrice && (
           <div className="space-y-4">
-            <div className="p-4 rounded-xl bg-white border border-[#F0E2E4] space-y-1">
-              <p className="font-editorial text-xl text-[#240A0E]">{t('membership.tierName', { name: selectedPlan.name })}</p>
-              <p className="text-sm text-[#B8001F] font-medium tabular-nums">
-                {formatMembershipPrice(selectedPlan.usdMonthly, currency, billing).formatted}{' '}
-                {formatMembershipPrice(selectedPlan.usdMonthly, currency, billing).suffix}
-              </p>
-              <p className="text-xs text-[#6B4C51]">
-                {formatMembershipPrice(selectedPlan.usdMonthly, currency, billing).billingNote}
-              </p>
+            {/* Merchant + Plan Summary Banner */}
+            <div className="p-4 rounded-xl bg-[#240A0E] text-[#FFFDFD] flex items-center justify-between gap-4">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.16em] text-[#D4AF37] font-semibold">
+                  PARINAY Concierge · Demo
+                </p>
+                <p className="font-editorial text-lg mt-0.5">
+                  {t('membership.tierName', { name: selectedPlan.name })}
+                </p>
+                <p className="text-xs text-[#FFFDFD]/70 mt-0.5">{selectedPlanPrice.billingNote}</p>
+              </div>
+              <div className="text-right shrink-0">
+                <p className="font-editorial text-2xl text-[#D4AF37] tabular-nums">
+                  {selectedPlanPrice.formatted}
+                </p>
+                <p className="text-[11px] text-[#FFFDFD]/70">{currency}</p>
+              </div>
             </div>
-            <p className="text-xs text-[#6B4C51] inline-flex items-start gap-2 leading-relaxed">
-              <ShieldCheck className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
-              <span>
-                {isAuthenticated
-                  ? 'Confirming updates your local session preview tier only (not persisted to your cloud account). Official membership tier upgrades are provisioned by PARINAY Concierge / Admin.'
-                  : 'Confirming updates your local demo profile tier immediately so you can test the member experience. Real billing is disabled in this phase.'}
-              </span>
-            </p>
+
+            {checkoutStep === 'method' && selectedPlan.usdMonthly > 0 && (
+              <>
+                {/* Payment Method Tabs */}
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#6B4C51]">
+                    Select Payment Method
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'upi' as const, label: 'UPI', Icon: Smartphone },
+                      { id: 'card' as const, label: 'Card', Icon: CreditCard },
+                      { id: 'netbanking' as const, label: 'NetBanking', Icon: Building2 },
+                    ].map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setPaymentMethod(id)}
+                        className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                          paymentMethod === id
+                            ? 'bg-[#FFFDFD] border-[#B8001F] text-[#B8001F]'
+                            : 'bg-white border-[#F0E2E4] text-[#6B4C51] hover:text-[#240A0E]'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Method Details */}
+                {paymentMethod === 'upi' && (
+                  <div className="p-3.5 rounded-xl bg-white border border-[#F0E2E4] space-y-2">
+                    <label htmlFor="demo-upi-id" className="block text-xs font-medium text-[#240A0E]">
+                      UPI ID / VPA (GPay, PhonePe, Paytm)
+                    </label>
+                    <input
+                      id="demo-upi-id"
+                      type="text"
+                      value={upiId}
+                      onChange={(e) => setUpiId(e.target.value)}
+                      placeholder="name@okhdfcbank"
+                      className="w-full min-h-[42px] px-3 rounded-lg border border-[#F0E2E4] text-sm text-[#240A0E] focus:outline-none focus:border-[#B8001F]"
+                    />
+                  </div>
+                )}
+
+                {paymentMethod === 'card' && (
+                  <div className="p-3.5 rounded-xl bg-white border border-[#F0E2E4] space-y-2.5 text-xs text-[#6B4C51]">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-[#240A0E]">Demo Test Card</span>
+                      <span className="px-2 py-0.5 rounded bg-[#FAF4F4] text-[#B8001F] font-medium">
+                        Visa •••• 4242
+                      </span>
+                    </div>
+                    <p>Expiry: 12/28 · CVV: ••• (No real card charge in demo mode)</p>
+                  </div>
+                )}
+
+                {paymentMethod === 'netbanking' && (
+                  <div className="p-3.5 rounded-xl bg-white border border-[#F0E2E4] space-y-2">
+                    <p className="text-xs font-medium text-[#240A0E]">Choose Bank (Demo)</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {['HDFC Bank', 'ICICI Bank', 'SBI', 'Axis Bank'].map((bank) => (
+                        <button
+                          key={bank}
+                          type="button"
+                          onClick={() => setSelectedBank(bank)}
+                          className={`min-h-[38px] px-3 rounded-lg border text-xs font-medium cursor-pointer ${
+                            selectedBank === bank
+                              ? 'border-[#B8001F] bg-[#FAF4F4] text-[#B8001F]'
+                              : 'border-[#F0E2E4] bg-white text-[#6B4C51]'
+                          }`}
+                        >
+                          {bank}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {checkoutStep === 'processing' && (
+              <div className="py-8 flex flex-col items-center justify-center text-center space-y-3">
+                <Loader2 className="w-8 h-8 text-[#B8001F] animate-spin" />
+                <div className="space-y-1">
+                  <p className="text-sm font-medium text-[#240A0E]">
+                    Simulating Razorpay Verification...
+                  </p>
+                  <p className="text-xs text-[#6B4C51]">
+                    In production, backend verifies HMAC signature & upgrades Firestore tier.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {checkoutStep === 'receipt' && demoReceipt && (
+              <div className="p-4 rounded-xl bg-[#FAF4F4] border border-[#D4AF37]/40 space-y-3">
+                <div className="flex items-center gap-2 text-emerald-700 font-medium text-sm">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  <span>Demo Payment Successful — Preview Tier Activated</span>
+                </div>
+                <dl className="grid grid-cols-2 gap-y-1.5 text-xs">
+                  <dt className="text-[#6B4C51]">Payment ID</dt>
+                  <dd className="font-mono text-[#240A0E] text-right">{demoReceipt.paymentId}</dd>
+                  <dt className="text-[#6B4C51]">Order ID</dt>
+                  <dd className="font-mono text-[#240A0E] text-right">{demoReceipt.orderId}</dd>
+                  <dt className="text-[#6B4C51]">Method</dt>
+                  <dd className="text-[#240A0E] text-right">{demoReceipt.methodLabel}</dd>
+                  <dt className="text-[#6B4C51]">Cloud Persistence</dt>
+                  <dd className="text-[#B8001F] text-right font-medium">
+                    Pending Real Backend
+                  </dd>
+                </dl>
+              </div>
+            )}
+
+            {checkoutStep !== 'processing' && (
+              <p className="text-xs text-[#6B4C51] inline-flex items-start gap-2 leading-relaxed">
+                <ShieldCheck className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
+                <span>
+                  {isAuthenticated
+                    ? 'Demo checkout updates your local session preview tier only (no real charge). Real Razorpay Order + Backend verification will persist your cloud tier.'
+                    : 'Demo checkout updates your local preview tier immediately. No real payment is processed.'}
+                </span>
+              </p>
+            )}
+
             <div className="flex justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setPendingTier(null)}
-                className="min-h-[44px] px-4 rounded-lg border border-[#F0E2E4] bg-white text-sm font-medium text-[#240A0E] cursor-pointer"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectTier(selectedPlan.id);
-                  setPendingTier(null);
-                }}
-                className="min-h-[44px] px-5 rounded-lg bg-[#B8001F] text-white text-sm font-medium hover:bg-[#8F0018] cursor-pointer"
-              >
-                {t('membership.confirmPreview')}
-              </button>
+              {checkoutStep === 'method' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={closeCheckoutModal}
+                    className="min-h-[44px] px-4 rounded-lg border border-[#F0E2E4] bg-white text-sm font-medium text-[#240A0E] cursor-pointer"
+                  >
+                    {t('common.cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDemoPay}
+                    className="min-h-[44px] px-5 rounded-lg bg-[#B8001F] text-white text-sm font-medium hover:bg-[#8F0018] cursor-pointer inline-flex items-center gap-2"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>
+                      {selectedPlan.usdMonthly === 0
+                        ? t('membership.confirmPreview')
+                        : `Pay ${selectedPlanPrice.formatted} (Demo)`}
+                    </span>
+                  </button>
+                </>
+              )}
+
+              {checkoutStep === 'receipt' && (
+                <button
+                  type="button"
+                  onClick={closeCheckoutModal}
+                  className="min-h-[44px] px-5 rounded-lg bg-[#240A0E] text-white text-sm font-medium hover:bg-[#3A141B] cursor-pointer"
+                >
+                  Done
+                </button>
+              )}
             </div>
           </div>
         )}
