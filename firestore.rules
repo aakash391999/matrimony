@@ -1,0 +1,706 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null && request.auth.uid != '';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function checkStaffWithRoles(allowedRoles) {
+      let staffPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let hasDoc = exists(staffPath);
+      let docActive = !hasDoc || get(staffPath).data.get('accountStatus', 'active') in ['active', 'pending_verification'];
+      let hasClaim = request.auth.token.get('admin', false) == true
+        || request.auth.token.get('role', '') in allowedRoles;
+      let hasDocRole = hasDoc && get(staffPath).data.get('role', 'member') in allowedRoles;
+      return docActive && (hasClaim || hasDocRole);
+    }
+
+    function isAdminStaff() {
+      return isSignedIn() && checkStaffWithRoles(['moderator', 'admin', 'superadmin']);
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isMaxStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidPhotoUrl(url) {
+      return isMaxStr(url, 500) && (url == '' || url.matches('^(/|https?://).*'));
+    }
+
+    function isValidPrivacy(p) {
+      return p is map
+        && p.keys().size() == 4
+        && p.keys().hasAll(['profileVisibility', 'photoProtection', 'hideLastActive', 'allowFamilySuggestions'])
+        && p.profileVisibility in ['Verified Members Only', 'Mutual Matches Only', 'All Members']
+        && p.photoProtection is bool
+        && p.hideLastActive is bool
+        && p.allowFamilySuggestions is bool;
+    }
+
+    function requiredUserKeys() {
+      return [
+        'uid', 'name', 'email', 'lookingFor', 'age', 'heightCm', 'city', 'country',
+        'religion', 'community', 'motherTongue', 'maritalStatus', 'headline', 'about',
+        'education', 'institution', 'profession', 'company', 'familySummary', 'lifestyle',
+        'diet', 'partnerPreferencesSummary', 'managedBy', 'phone', 'membershipTier',
+        'photoUrl', 'verifications', 'privacy', 'blockedProfileIds', 'shortlistIds',
+        'createdAt', 'updatedAt'
+      ];
+    }
+
+    function allowedUserKeys() {
+      return [
+        'uid', 'name', 'email', 'lookingFor', 'age', 'heightCm', 'city', 'country',
+        'religion', 'community', 'motherTongue', 'maritalStatus', 'headline', 'about',
+        'education', 'institution', 'profession', 'company', 'familySummary', 'lifestyle',
+        'diet', 'partnerPreferencesSummary', 'managedBy', 'phone', 'membershipTier',
+        'photoUrl', 'verifications', 'privacy', 'blockedProfileIds', 'shortlistIds',
+        'createdAt', 'updatedAt',
+        'role', 'accountStatus', 'isVerified', 'verificationStatus',
+        'verificationNote', 'validUntil', 'adminUpdatedAt', 'adminUpdatedBy'
+      ];
+    }
+
+    function mutableUserKeys() {
+      return [
+        'name', 'email', 'lookingFor', 'age', 'heightCm', 'city', 'country',
+        'religion', 'community', 'motherTongue', 'maritalStatus', 'headline', 'about',
+        'education', 'institution', 'profession', 'company', 'familySummary', 'lifestyle',
+        'diet', 'partnerPreferencesSummary', 'managedBy', 'phone',
+        'photoUrl', 'privacy', 'blockedProfileIds', 'shortlistIds', 'updatedAt'
+      ];
+    }
+
+    function moderatorMutableUserKeys() {
+      return [
+        'isVerified',
+        'verificationStatus',
+        'verifications',
+        'verificationNote',
+        'accountStatus',
+        'updatedAt',
+        'adminUpdatedAt',
+        'adminUpdatedBy'
+      ];
+    }
+
+    function fullAdminMutableUserKeys() {
+      return [
+        'isVerified',
+        'verificationStatus',
+        'verifications',
+        'verificationNote',
+        'accountStatus',
+        'updatedAt',
+        'adminUpdatedAt',
+        'adminUpdatedBy',
+        'membershipTier',
+        'validUntil'
+      ];
+    }
+
+    function isValidUserCoreFields(data, userId) {
+      return data.keys().hasAll(requiredUserKeys())
+        && data.keys().hasOnly(allowedUserKeys())
+        && data.uid == userId
+        && isBoundedString(data.name, 1, 120)
+        && isBoundedString(data.email, 3, 180)
+        && data.lookingFor in ['Bride', 'Groom']
+        && data.age is number && data.age >= 18 && data.age <= 90
+        && data.heightCm is number && data.heightCm >= 120 && data.heightCm <= 230
+        && isMaxStr(data.city, 80)
+        && isMaxStr(data.country, 80)
+        && isMaxStr(data.religion, 60)
+        && isMaxStr(data.community, 80)
+        && isMaxStr(data.motherTongue, 60)
+        && isMaxStr(data.maritalStatus, 40)
+        && isMaxStr(data.headline, 160)
+        && isMaxStr(data.about, 1200)
+        && isMaxStr(data.education, 140)
+        && isMaxStr(data.institution, 140)
+        && isMaxStr(data.profession, 140)
+        && isMaxStr(data.company, 140)
+        && isMaxStr(data.familySummary, 800)
+        && data.lifestyle is list && data.lifestyle.size() <= 15
+        && isMaxStr(data.diet, 40)
+        && isMaxStr(data.partnerPreferencesSummary, 800)
+        && data.managedBy in ['Myself', 'Parent', 'Sibling', 'Guardian']
+        && isMaxStr(data.phone, 40)
+        && data.membershipTier in ['essential', 'premium', 'elite']
+        && isMaxStr(data.photoUrl, 500)
+        && data.verifications is list && data.verifications.size() <= 10
+        && isValidPrivacy(data.privacy)
+        && data.blockedProfileIds is list && data.blockedProfileIds.size() <= 50
+        && data.shortlistIds is list && data.shortlistIds.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserUpdateFields(data) {
+      return isBoundedString(data.name, 1, 120)
+        && isBoundedString(data.email, 3, 180)
+        && data.lookingFor in ['Bride', 'Groom']
+        && data.age is number && data.age >= 18 && data.age <= 90
+        && data.heightCm is number && data.heightCm >= 120 && data.heightCm <= 230
+        && isMaxStr(data.city, 80)
+        && isMaxStr(data.country, 80)
+        && isMaxStr(data.religion, 60)
+        && isMaxStr(data.community, 80)
+        && isMaxStr(data.motherTongue, 60)
+        && isMaxStr(data.maritalStatus, 40)
+        && isMaxStr(data.headline, 160)
+        && isMaxStr(data.about, 1200)
+        && isMaxStr(data.education, 140)
+        && isMaxStr(data.institution, 140)
+        && isMaxStr(data.profession, 140)
+        && isMaxStr(data.company, 140)
+        && isMaxStr(data.familySummary, 800)
+        && data.lifestyle is list && data.lifestyle.size() <= 15
+        && isMaxStr(data.diet, 40)
+        && isMaxStr(data.partnerPreferencesSummary, 800)
+        && data.managedBy in ['Myself', 'Parent', 'Sibling', 'Guardian']
+        && isMaxStr(data.phone, 40)
+        && isMaxStr(data.photoUrl, 500)
+        && isValidPrivacy(data.privacy)
+        && data.blockedProfileIds is list && data.blockedProfileIds.size() <= 50
+        && data.shortlistIds is list && data.shortlistIds.size() <= 50;
+    }
+
+    function isValidUserAdminFields(data) {
+      return (!('role' in data) || data.role in ['member', 'moderator', 'concierge', 'admin', 'superadmin'])
+        && (!('accountStatus' in data) || data.accountStatus in ['active', 'pending_verification', 'suspended', 'banned'])
+        && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected'])
+        && (!('verificationNote' in data) || isMaxStr(data.verificationNote, 500))
+        && (!('validUntil' in data) || data.validUntil == null || data.validUntil is timestamp)
+        && (!('adminUpdatedAt' in data) || data.adminUpdatedAt is timestamp)
+        && (!('adminUpdatedBy' in data) || isValidId(data.adminUpdatedBy));
+    }
+
+    function isValidNewUser(userId, data) {
+      return isValidId(userId)
+        && isOwner(userId)
+        && isValidUserCoreFields(data, userId)
+        && data.membershipTier == 'essential'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && (!('role' in data) || data.role == 'member')
+        && (!('isVerified' in data) || data.isVerified == false)
+        && (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'pending'])
+        && (!('accountStatus' in data) || data.accountStatus in ['active', 'pending_verification'])
+        && data.verifications.size() <= 1
+        && (data.verifications.size() == 0 || data.verifications.hasOnly(['Google Verified Account']))
+        && !('validUntil' in data)
+        && !('adminUpdatedAt' in data)
+        && !('adminUpdatedBy' in data)
+        && !('verificationNote' in data);
+    }
+
+    function canOwnerUpdateUserFields(userId, data, affected) {
+      return isOwner(userId)
+        && affected.hasOnly(mutableUserKeys())
+        && isValidUserUpdateFields(data);
+    }
+
+    function canStaffUpdateWithDoc(userId, data, prev, affected, staffDoc) {
+      let uid = request.auth.uid;
+      let claimAdmin = request.auth.token.get('admin', false) == true;
+      let claimRole = request.auth.token.get('role', '');
+      let docRole = staffDoc.get('role', 'member');
+      return staffDoc.get('accountStatus', 'active') in ['active', 'pending_verification']
+        && data.adminUpdatedBy == uid
+        && data.adminUpdatedAt == request.time
+        && !(userId == uid && prev.get('accountStatus', 'active') in ['suspended', 'banned'])
+        && !(userId == uid && ('accountStatus' in affected) && data.accountStatus in ['suspended', 'banned'])
+        && (!('accountStatus' in data) || data.accountStatus in ['active', 'pending_verification', 'suspended', 'banned'])
+        && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected'])
+        && (!('verificationNote' in data) || isMaxStr(data.verificationNote, 500))
+        && (!('validUntil' in data) || data.validUntil == null || data.validUntil is timestamp)
+        && data.verifications is list && data.verifications.size() <= 10
+        && data.membershipTier in ['essential', 'premium', 'elite']
+        && (
+          ((claimAdmin || claimRole in ['admin', 'superadmin'] || docRole in ['admin', 'superadmin']) && affected.hasOnly(fullAdminMutableUserKeys()))
+          || ((claimRole == 'moderator' || docRole == 'moderator') && affected.hasOnly(moderatorMutableUserKeys()))
+        );
+    }
+
+    function canStaffUpdateUserFields(userId, data, prev, affected) {
+      return canStaffUpdateWithDoc(
+        userId,
+        data,
+        prev,
+        affected,
+        exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+          : {}
+      );
+    }
+
+    function canUpdateUserWithArgs(userId, data, prev, affected) {
+      return isSignedIn()
+        && isValidId(userId)
+        && data.uid == userId
+        && data.uid == prev.uid
+        && data.createdAt == prev.createdAt
+        && data.updatedAt == request.time
+        && data.keys().hasAll(requiredUserKeys())
+        && data.keys().hasOnly(allowedUserKeys())
+        && (
+          canOwnerUpdateUserFields(userId, data, affected)
+          || canStaffUpdateUserFields(userId, data, prev, affected)
+        );
+    }
+
+    function canUpdateUser(userId) {
+      return canUpdateUserWithArgs(
+        userId,
+        incoming(),
+        existing(),
+        incoming().diff(existing()).affectedKeys()
+      );
+    }
+
+    function allowedPublicProfileKeys() {
+      return [
+        'uid', 'name', 'monogram', 'lookingFor', 'age', 'heightCm', 'city', 'country',
+        'religion', 'community', 'motherTongue', 'maritalStatus', 'headline', 'about',
+        'education', 'institution', 'profession', 'company', 'familySummary', 'lifestyle',
+        'diet', 'partnerPreferencesSummary', 'managedBy', 'membershipTier', 'photoUrl',
+        'photoProtection', 'verifications', 'accountStatus', 'isVerified',
+        'verificationStatus', 'updatedAt'
+      ];
+    }
+
+    function isValidPublicProfileCreateFields(data, userId) {
+      return data.keys().hasAll(['uid', 'name', 'updatedAt'])
+        && data.keys().hasOnly(allowedPublicProfileKeys())
+        && data.uid == userId
+        && isBoundedString(data.name, 1, 120)
+        && data.updatedAt == request.time
+        && (!('monogram' in data) || isMaxStr(data.monogram, 8))
+        && (!('lookingFor' in data) || data.lookingFor in ['Bride', 'Groom'])
+        && (!('age' in data) || (data.age is number && data.age >= 18 && data.age <= 90))
+        && (!('heightCm' in data) || (data.heightCm is number && data.heightCm >= 120 && data.heightCm <= 230))
+        && (!('city' in data) || isMaxStr(data.city, 80))
+        && (!('country' in data) || isMaxStr(data.country, 80))
+        && (!('religion' in data) || isMaxStr(data.religion, 60))
+        && (!('community' in data) || isMaxStr(data.community, 80))
+        && (!('motherTongue' in data) || isMaxStr(data.motherTongue, 60))
+        && (!('maritalStatus' in data) || isMaxStr(data.maritalStatus, 40))
+        && (!('headline' in data) || isMaxStr(data.headline, 160))
+        && (!('about' in data) || isMaxStr(data.about, 1200))
+        && (!('education' in data) || isMaxStr(data.education, 140))
+        && (!('institution' in data) || isMaxStr(data.institution, 140))
+        && (!('profession' in data) || isMaxStr(data.profession, 140))
+        && (!('company' in data) || isMaxStr(data.company, 140))
+        && (!('familySummary' in data) || isMaxStr(data.familySummary, 800))
+        && (!('lifestyle' in data) || (data.lifestyle is list && data.lifestyle.size() <= 15))
+        && (!('diet' in data) || isMaxStr(data.diet, 40))
+        && (!('partnerPreferencesSummary' in data) || isMaxStr(data.partnerPreferencesSummary, 800))
+        && (!('managedBy' in data) || data.managedBy in ['Myself', 'Parent', 'Sibling', 'Guardian'])
+        && (!('membershipTier' in data) || data.membershipTier in ['essential', 'premium', 'elite'])
+        && (!('photoUrl' in data) || isValidPhotoUrl(data.photoUrl))
+        && (!('photoProtection' in data) || data.photoProtection is bool)
+        && (!('verifications' in data) || (data.verifications is list && data.verifications.size() <= 10))
+        && (!('accountStatus' in data) || data.accountStatus in ['active', 'pending_verification', 'suspended', 'banned'])
+        && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']);
+    }
+
+    function isValidPublicProfileUpdateFields(data, affected) {
+      return (!('name' in affected) || isBoundedString(data.name, 1, 120))
+        && (!('monogram' in affected) || isMaxStr(data.monogram, 8))
+        && (!('lookingFor' in affected) || data.lookingFor in ['Bride', 'Groom'])
+        && (!('age' in affected) || (data.age is number && data.age >= 18 && data.age <= 90))
+        && (!('heightCm' in affected) || (data.heightCm is number && data.heightCm >= 120 && data.heightCm <= 230))
+        && (!('city' in affected) || isMaxStr(data.city, 80))
+        && (!('country' in affected) || isMaxStr(data.country, 80))
+        && (!('religion' in affected) || isMaxStr(data.religion, 60))
+        && (!('community' in affected) || isMaxStr(data.community, 80))
+        && (!('motherTongue' in affected) || isMaxStr(data.motherTongue, 60))
+        && (!('maritalStatus' in affected) || isMaxStr(data.maritalStatus, 40))
+        && (!('headline' in affected) || isMaxStr(data.headline, 160))
+        && (!('about' in affected) || isMaxStr(data.about, 1200))
+        && (!('education' in affected) || isMaxStr(data.education, 140))
+        && (!('institution' in affected) || isMaxStr(data.institution, 140))
+        && (!('profession' in affected) || isMaxStr(data.profession, 140))
+        && (!('company' in affected) || isMaxStr(data.company, 140))
+        && (!('familySummary' in affected) || isMaxStr(data.familySummary, 800))
+        && (!('lifestyle' in affected) || (data.lifestyle is list && data.lifestyle.size() <= 15))
+        && (!('diet' in affected) || isMaxStr(data.diet, 40))
+        && (!('partnerPreferencesSummary' in affected) || isMaxStr(data.partnerPreferencesSummary, 800))
+        && (!('managedBy' in affected) || data.managedBy in ['Myself', 'Parent', 'Sibling', 'Guardian'])
+        && (!('membershipTier' in affected) || data.membershipTier in ['essential', 'premium', 'elite'])
+        && (!('photoUrl' in affected) || isValidPhotoUrl(data.photoUrl))
+        && (!('photoProtection' in affected) || data.photoProtection is bool)
+        && (!('verifications' in affected) || (data.verifications is list && data.verifications.size() <= 10))
+        && (!('accountStatus' in affected) || data.accountStatus in ['active', 'pending_verification', 'suspended', 'banned'])
+        && (!('isVerified' in affected) || data.isVerified is bool)
+        && (!('verificationStatus' in affected) || data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']);
+    }
+
+    function canStaffCreatePublicProfile(data, userPath) {
+      let staffPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let hasStaffDoc = exists(staffPath);
+      let docActive = !hasStaffDoc || get(staffPath).data.get('accountStatus', 'active') in ['active', 'pending_verification'];
+      let claimAdmin = request.auth.token.get('admin', false) == true;
+      let claimRole = request.auth.token.get('role', '');
+      let isFull = claimAdmin
+        || claimRole in ['admin', 'superadmin']
+        || (hasStaffDoc && get(staffPath).data.get('role', 'member') in ['admin', 'superadmin']);
+      let isMod = claimRole == 'moderator'
+        || (hasStaffDoc && get(staffPath).data.get('role', 'member') == 'moderator');
+      return docActive
+        && (
+          isFull
+          || (
+            isMod
+            && (
+              !('membershipTier' in data)
+              || data.membershipTier == 'essential'
+              || (exists(userPath) && data.membershipTier == get(userPath).data.get('membershipTier', 'essential'))
+            )
+          )
+        );
+    }
+
+    function canCreatePublicProfile(userId) {
+      let data = incoming();
+      let userPath = /databases/$(database)/documents/users/$(userId);
+      return isSignedIn()
+        && isValidId(userId)
+        && isValidPublicProfileCreateFields(data, userId)
+        && (
+          (
+            request.auth.uid == userId
+            && (
+              !('membershipTier' in data)
+              || data.membershipTier == 'essential'
+              || (exists(userPath) && data.membershipTier == get(userPath).data.get('membershipTier', 'essential'))
+            )
+            && (!('isVerified' in data) || data.isVerified == false)
+            && (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'pending'])
+            && (!('accountStatus' in data) || data.accountStatus in ['active', 'pending_verification'])
+            && (!('verifications' in data) || (data.verifications.size() <= 1 && (data.verifications.size() == 0 || data.verifications.hasOnly(['Google Verified Account']))))
+          )
+          || canStaffCreatePublicProfile(data, userPath)
+        );
+    }
+
+    function canStaffUpdatePublicProfile(affected) {
+      let staffPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let hasStaffDoc = exists(staffPath);
+      let docActive = !hasStaffDoc || get(staffPath).data.get('accountStatus', 'active') in ['active', 'pending_verification'];
+      let claimAdmin = request.auth.token.get('admin', false) == true;
+      let claimRole = request.auth.token.get('role', '');
+      let isFull = claimAdmin
+        || claimRole in ['admin', 'superadmin']
+        || (hasStaffDoc && get(staffPath).data.get('role', 'member') in ['admin', 'superadmin']);
+      let isMod = claimRole == 'moderator'
+        || (hasStaffDoc && get(staffPath).data.get('role', 'member') == 'moderator');
+      return docActive
+        && (isFull || (isMod && !('membershipTier' in affected)));
+    }
+
+    function canUpdatePublicProfile(userId) {
+      let data = incoming();
+      let prev = existing();
+      let affected = data.diff(prev).affectedKeys();
+      return isSignedIn()
+        && isValidId(userId)
+        && data.uid == userId
+        && (!('uid' in prev) || prev.uid == userId)
+        && data.updatedAt == request.time
+        && affected.hasOnly(allowedPublicProfileKeys())
+        && isValidPublicProfileUpdateFields(data, affected)
+        && (
+          (
+            request.auth.uid == userId
+            && !affected.hasAny(['membershipTier', 'verifications', 'isVerified', 'verificationStatus', 'accountStatus'])
+          )
+          || canStaffUpdatePublicProfile(affected)
+        );
+    }
+
+    function isValidFamilyPermissions(perms) {
+      return perms is map
+        && perms.keys().size() == 4
+        && perms.keys().hasAll(['viewShortlist', 'viewFullProfiles', 'suggestMatches', 'joinIntroductions'])
+        && perms.viewShortlist is bool
+        && perms.viewFullProfiles is bool
+        && perms.suggestMatches is bool
+        && perms.joinIntroductions is bool;
+    }
+
+    function canCreateFamilyMember(userId, memberId) {
+      let data = incoming();
+      return isValidId(userId)
+        && isValidId(memberId)
+        && isOwner(userId)
+        && data.keys().hasAll(['id', 'name', 'relationship', 'contact', 'status', 'permissions'])
+        && data.keys().hasOnly(['id', 'name', 'relationship', 'contact', 'status', 'permissions'])
+        && data.id == memberId
+        && isBoundedString(data.name, 1, 120)
+        && data.relationship in ['Mother', 'Father', 'Sister', 'Brother', 'Guardian']
+        && isBoundedString(data.contact, 1, 180)
+        && data.status in ['Active', 'Invitation Sent']
+        && isValidFamilyPermissions(data.permissions);
+    }
+
+    function canUpdateFamilyMember(userId, memberId) {
+      let data = incoming();
+      let prev = existing();
+      let affected = data.diff(prev).affectedKeys();
+      return isValidId(userId)
+        && isValidId(memberId)
+        && isOwner(userId)
+        && affected.hasOnly(['name', 'relationship', 'contact', 'status', 'permissions'])
+        && (!('name' in affected) || isBoundedString(data.name, 1, 120))
+        && (!('relationship' in affected) || data.relationship in ['Mother', 'Father', 'Sister', 'Brother', 'Guardian'])
+        && (!('contact' in affected) || isBoundedString(data.contact, 1, 180))
+        && (!('status' in affected) || data.status in ['Active', 'Invitation Sent'])
+        && (!('permissions' in affected) || isValidFamilyPermissions(data.permissions));
+    }
+
+    function canCreateFamilyIntro(userId, introId) {
+      let data = incoming();
+      return isValidId(userId)
+        && isValidId(introId)
+        && isOwner(userId)
+        && data.keys().hasAll(['id', 'profileId', 'requestedBy', 'proposedDate', 'proposedTime', 'format', 'status', 'sharedFields', 'note'])
+        && data.keys().hasOnly(['id', 'profileId', 'requestedBy', 'proposedDate', 'proposedTime', 'format', 'status', 'sharedFields', 'note'])
+        && data.id == introId
+        && isValidId(data.profileId)
+        && isBoundedString(data.requestedBy, 1, 120)
+        && isBoundedString(data.proposedDate, 1, 80)
+        && isBoundedString(data.proposedTime, 1, 40)
+        && data.format in ['Private Video Tea', 'Concierge Facilitated Call', 'In-Person Family Dinner']
+        && data.status in ['Pending', 'Confirmed', 'Declined']
+        && data.sharedFields is list && data.sharedFields.size() <= 10
+        && isMaxStr(data.note, 500);
+    }
+
+    function canUpdateFamilyIntro(userId, introId) {
+      let data = incoming();
+      let prev = existing();
+      let affected = data.diff(prev).affectedKeys();
+      return isValidId(userId)
+        && isValidId(introId)
+        && isOwner(userId)
+        && affected.hasOnly(['profileId', 'requestedBy', 'proposedDate', 'proposedTime', 'format', 'status', 'sharedFields', 'note'])
+        && (!('profileId' in affected) || isValidId(data.profileId))
+        && (!('requestedBy' in affected) || isBoundedString(data.requestedBy, 1, 120))
+        && (!('proposedDate' in affected) || isBoundedString(data.proposedDate, 1, 80))
+        && (!('proposedTime' in affected) || isBoundedString(data.proposedTime, 1, 40))
+        && (!('format' in affected) || data.format in ['Private Video Tea', 'Concierge Facilitated Call', 'In-Person Family Dinner'])
+        && (!('status' in affected) || data.status in ['Pending', 'Confirmed', 'Declined'])
+        && (!('sharedFields' in affected) || (data.sharedFields is list && data.sharedFields.size() <= 10))
+        && (!('note' in affected) || isMaxStr(data.note, 500));
+    }
+
+    function canCreateInterest(interestId) {
+      let data = incoming();
+      return isSignedIn()
+        && isValidId(interestId)
+        && data.keys().hasAll(['senderId', 'receiverId', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['senderId', 'receiverId', 'status', 'createdAt', 'updatedAt'])
+        && data.senderId == request.auth.uid
+        && isValidId(data.receiverId)
+        && data.senderId != data.receiverId
+        && interestId == data.senderId + '_' + data.receiverId
+        && data.status == 'sent'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function canUpdateInterest(interestId) {
+      let data = incoming();
+      let prev = existing();
+      let affected = data.diff(prev).affectedKeys();
+      let uid = request.auth.uid;
+      let isSenderTransition = prev.senderId == uid
+        && (
+          (prev.status == 'sent' && data.status == 'withdrawn')
+          || (prev.status == 'withdrawn' && data.status == 'sent')
+        );
+      let isReceiverTransition = prev.receiverId == uid
+        && prev.status == 'sent'
+        && data.status in ['mutual', 'declined'];
+      return isSignedIn()
+        && isValidId(interestId)
+        && affected.hasOnly(['status', 'updatedAt'])
+        && data.createdAt == prev.createdAt
+        && data.updatedAt == request.time
+        && (isSenderTransition || isReceiverTransition);
+    }
+
+    function canCreateConversation(conversationId) {
+      let data = incoming();
+      let participants = data.participants;
+      let validParticipants = participants is list
+        && participants.size() == 2
+        && isValidId(participants[0])
+        && isValidId(participants[1])
+        && participants[0] < participants[1];
+      let p0 = validParticipants ? participants[0] : '';
+      let p1 = validParticipants ? participants[1] : '';
+      let fwd = /databases/$(database)/documents/interests/$(p0 + '_' + p1);
+      let rev = /databases/$(database)/documents/interests/$(p1 + '_' + p0);
+      let hasMutual = validParticipants && (
+        (exists(fwd) && get(fwd).data.status == 'mutual')
+        || (exists(rev) && get(rev).data.status == 'mutual')
+      );
+      return isSignedIn()
+        && isValidId(conversationId)
+        && data.keys().hasAll(['participants', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['participants', 'createdAt', 'updatedAt'])
+        && validParticipants
+        && conversationId == p0 + '__' + p1
+        && request.auth.uid in participants
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && hasMutual;
+    }
+
+    function canCreateMessage(conversationId, messageId) {
+      let data = incoming();
+      let convPath = /databases/$(database)/documents/conversations/$(conversationId);
+      return isSignedIn()
+        && isValidId(conversationId)
+        && isValidId(messageId)
+        && exists(convPath)
+        && request.auth.uid in get(convPath).data.participants
+        && data.keys().hasAll(['senderId', 'text', 'type', 'createdAt'])
+        && data.keys().hasOnly(['senderId', 'text', 'type', 'attachmentName', 'voiceDuration', 'createdAt'])
+        && data.senderId == request.auth.uid
+        && isBoundedString(data.text, 1, 2000)
+        && data.type in ['text', 'voice', 'attachment', 'intro']
+        && (!('attachmentName' in data) || data.attachmentName == null || isMaxStr(data.attachmentName, 200))
+        && (!('voiceDuration' in data) || data.voiceDuration == null || isMaxStr(data.voiceDuration, 32))
+        && data.createdAt == request.time;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdminStaff());
+      allow list: if isAdminStaff();
+
+      allow create: if isValidNewUser(userId, incoming());
+      allow update: if canUpdateUser(userId);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Member-owned subcollections (Family Connect & Notifications)
+      match /familyMembers/{memberId} {
+        allow read: if isValidId(userId) && isOwner(userId);
+        allow create: if canCreateFamilyMember(userId, memberId);
+        allow update: if canUpdateFamilyMember(userId, memberId);
+        allow delete: if isValidId(userId) && isValidId(memberId) && isOwner(userId);
+      }
+      match /familyIntros/{introId} {
+        allow read: if isValidId(userId) && isOwner(userId);
+        allow create: if canCreateFamilyIntro(userId, introId);
+        allow update: if canUpdateFamilyIntro(userId, introId);
+        allow delete: if isValidId(userId) && isValidId(introId) && isOwner(userId);
+      }
+      match /notifications/{notifId} {
+        allow read: if isValidId(userId) && isOwner(userId);
+        allow write: if isValidId(userId) && isValidId(notifId) && isOwner(userId);
+      }
+    }
+
+    // Non-PII member discovery profiles (no email, phone, role, or admin notes)
+    match /publicProfiles/{userId} {
+      allow read: if true;
+      allow create: if canCreatePublicProfile(userId);
+      allow update: if canUpdatePublicProfile(userId);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // Immutable admin/moderator audit logs
+    match /adminAuditLogs/{logId} {
+      allow get, create: if isAdminStaff() && isValidId(logId);
+      allow list: if isAdminStaff();
+      allow update, delete: if false;
+    }
+
+    // Member-to-member interests
+    match /interests/{interestId} {
+      allow get: if isSignedIn()
+        && isValidId(interestId)
+        && (
+          (resource != null && (existing().senderId == request.auth.uid || existing().receiverId == request.auth.uid))
+          || (resource == null && (
+            interestId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_-]+$')
+            || interestId.matches('^[a-zA-Z0-9_-]+_' + request.auth.uid + '$')
+          ))
+        );
+      allow list: if isSignedIn()
+        && (existing().senderId == request.auth.uid || existing().receiverId == request.auth.uid);
+      allow create: if canCreateInterest(interestId);
+      allow update: if canUpdateInterest(interestId);
+      allow delete: if false;
+    }
+
+    // Participant-gated 1-on-1 conversations and messages
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn()
+        && isValidId(conversationId)
+        && (
+          (resource != null && request.auth.uid in existing().participants)
+          || (resource == null && (
+            conversationId.matches('^' + request.auth.uid + '__[a-zA-Z0-9_-]+$')
+            || conversationId.matches('^[a-zA-Z0-9_-]+__' + request.auth.uid + '$')
+          ))
+        );
+      allow list: if isSignedIn() && request.auth.uid in existing().participants;
+      allow create: if canCreateConversation(conversationId);
+      allow update: if isSignedIn()
+        && isValidId(conversationId)
+        && request.auth.uid in existing().participants
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if isSignedIn()
+          && isValidId(conversationId)
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participants;
+        allow create: if canCreateMessage(conversationId, messageId);
+        allow update, delete: if false;
+      }
+    }
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

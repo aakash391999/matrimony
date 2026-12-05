@@ -1,0 +1,6 @@
+{
+  "name": "VOWELLE",
+  "description": "Global Luxury Matrimony Platform — Where Meaningful Connections Become Lifelong Commitments.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

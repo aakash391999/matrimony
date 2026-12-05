@@ -1,0 +1,211 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private matrimonial member profile owned by an authenticated user, with optional staff-managed moderation and tier fields.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "lookingFor": { "type": "string", "enum": ["Bride", "Groom"] },
+        "age": { "type": "number", "minimum": 18, "maximum": 90 },
+        "heightCm": { "type": "number", "minimum": 120, "maximum": 230 },
+        "city": { "type": "string", "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 80 },
+        "religion": { "type": "string", "maxLength": 60 },
+        "community": { "type": "string", "maxLength": 80 },
+        "motherTongue": { "type": "string", "maxLength": 60 },
+        "maritalStatus": { "type": "string", "maxLength": 40 },
+        "headline": { "type": "string", "maxLength": 160 },
+        "about": { "type": "string", "maxLength": 1200 },
+        "education": { "type": "string", "maxLength": 140 },
+        "institution": { "type": "string", "maxLength": 140 },
+        "profession": { "type": "string", "maxLength": 140 },
+        "company": { "type": "string", "maxLength": 140 },
+        "familySummary": { "type": "string", "maxLength": 800 },
+        "lifestyle": {
+          "type": "array",
+          "maxItems": 15,
+          "items": { "type": "string", "maxLength": 60 }
+        },
+        "diet": { "type": "string", "maxLength": 40 },
+        "partnerPreferencesSummary": { "type": "string", "maxLength": 800 },
+        "managedBy": { "type": "string", "enum": ["Myself", "Parent", "Sibling", "Guardian"] },
+        "phone": { "type": "string", "maxLength": 40 },
+        "membershipTier": { "type": "string", "enum": ["essential", "premium", "elite"] },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "verifications": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "type": "string", "maxLength": 80 }
+        },
+        "privacy": {
+          "type": "object",
+          "properties": {
+            "profileVisibility": {
+              "type": "string",
+              "enum": ["Verified Members Only", "Mutual Matches Only", "All Members"]
+            },
+            "photoProtection": { "type": "boolean" },
+            "hideLastActive": { "type": "boolean" },
+            "allowFamilySuggestions": { "type": "boolean" }
+          },
+          "required": [
+            "profileVisibility",
+            "photoProtection",
+            "hideLastActive",
+            "allowFamilySuggestions"
+          ]
+        },
+        "blockedProfileIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "maxLength": 80 }
+        },
+        "shortlistIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "maxLength": 80 }
+        },
+        "role": {
+          "type": "string",
+          "enum": ["member", "moderator", "concierge", "admin", "superadmin"]
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "pending_verification", "suspended", "banned"]
+        },
+        "isVerified": { "type": "boolean" },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["unverified", "pending", "verified", "rejected"]
+        },
+        "verificationNote": { "type": "string", "maxLength": 500 },
+        "validUntil": { "type": ["string", "null"], "format": "date-time" },
+        "adminUpdatedAt": { "type": "string", "format": "date-time" },
+        "adminUpdatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "name",
+        "email",
+        "lookingFor",
+        "age",
+        "heightCm",
+        "city",
+        "country",
+        "religion",
+        "community",
+        "motherTongue",
+        "maritalStatus",
+        "headline",
+        "about",
+        "education",
+        "institution",
+        "profession",
+        "company",
+        "familySummary",
+        "lifestyle",
+        "diet",
+        "partnerPreferencesSummary",
+        "managedBy",
+        "phone",
+        "membershipTier",
+        "photoUrl",
+        "verifications",
+        "privacy",
+        "blockedProfileIds",
+        "shortlistIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Strictly non-PII discovery projection of a member profile. Must never include email, phone, blockedProfileIds, shortlistIds, role, verificationNote, or adminUpdatedBy.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "monogram": { "type": "string", "maxLength": 8 },
+        "lookingFor": { "type": "string", "enum": ["Bride", "Groom"] },
+        "age": { "type": "number", "minimum": 18, "maximum": 90 },
+        "heightCm": { "type": "number", "minimum": 120, "maximum": 230 },
+        "city": { "type": "string", "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 80 },
+        "religion": { "type": "string", "maxLength": 60 },
+        "community": { "type": "string", "maxLength": 80 },
+        "motherTongue": { "type": "string", "maxLength": 60 },
+        "maritalStatus": { "type": "string", "maxLength": 40 },
+        "headline": { "type": "string", "maxLength": 160 },
+        "about": { "type": "string", "maxLength": 1200 },
+        "education": { "type": "string", "maxLength": 140 },
+        "institution": { "type": "string", "maxLength": 140 },
+        "profession": { "type": "string", "maxLength": 140 },
+        "company": { "type": "string", "maxLength": 140 },
+        "familySummary": { "type": "string", "maxLength": 800 },
+        "lifestyle": {
+          "type": "array",
+          "maxItems": 15,
+          "items": { "type": "string", "maxLength": 60 }
+        },
+        "diet": { "type": "string", "maxLength": 40 },
+        "partnerPreferencesSummary": { "type": "string", "maxLength": 800 },
+        "managedBy": { "type": "string", "enum": ["Myself", "Parent", "Sibling", "Guardian"] },
+        "membershipTier": { "type": "string", "enum": ["essential", "premium", "elite"] },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "photoProtection": { "type": "boolean" },
+        "verifications": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "type": "string", "maxLength": 80 }
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "pending_verification", "suspended", "banned"]
+        },
+        "isVerified": { "type": "boolean" },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["unverified", "pending", "verified", "rejected"]
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Append-only staff audit log entry created alongside admin/moderator mutations.",
+      "type": "object",
+      "properties": {
+        "adminId": { "type": "string", "maxLength": 128 },
+        "adminEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "action": {
+          "type": "string",
+          "enum": ["verify_member", "update_status", "update_tier"]
+        },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "metadata": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminId", "adminEmail", "action", "targetUid", "metadata", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private member profile and preferences document owned by userId, readable and moderately updatable by authorized staff."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Non-PII public discovery projection for authenticated and landing preview flows."
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable audit trail of admin and moderator actions."
+    }
+  }
+}
