@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,11 +10,12 @@ import {
 } from 'lucide-react';
 import { formatFirebaseAuthError } from '../../firebase';
 import { useLanguage } from '../../i18n/LanguageContext';
-import type { OnboardingDraft } from '../../types/vowelle';
+import type { MasterDataMap, OnboardingDraft } from '../../types/vowelle';
 import { BrandCrest, FormField, GoogleMark } from '../ui/Primitives';
 
 interface OnboardingFlowProps {
   initialDraft: OnboardingDraft;
+  masterDataMap?: MasterDataMap;
   isSignedInWithGoogle: boolean;
   googleEmail?: string;
   googleDisplayName?: string;
@@ -35,6 +36,7 @@ interface OnboardingFlowProps {
 
 export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   initialDraft,
+  masterDataMap,
   isSignedInWithGoogle,
   googleEmail,
   googleDisplayName,
@@ -65,6 +67,27 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   const [country, setCountry] = useState(initialDraft.country || 'India');
   const [motherTongue, setMotherTongue] = useState(initialDraft.motherTongue || 'English');
   const [religion, setReligion] = useState(initialDraft.religion || 'Hindu');
+
+  const motherTongueOptions = useMemo(() => {
+    const base = masterDataMap?.mother_tongue ?? [];
+    const current = motherTongue.trim();
+    if (current && !base.some((v) => v.toLowerCase() === current.toLowerCase())) {
+      return [current, ...base];
+    }
+    return base;
+  }, [masterDataMap?.mother_tongue, motherTongue]);
+
+  const religionOptions = useMemo(() => {
+    const base = masterDataMap?.religion ?? [];
+    const current = religion.trim();
+    if (current && !base.some((v) => v.toLowerCase() === current.toLowerCase())) {
+      return [current, ...base];
+    }
+    return base;
+  }, [masterDataMap?.religion, religion]);
+
+  const citySuggestions = masterDataMap?.city ?? [];
+  const countrySuggestions = masterDataMap?.country ?? [];
 
   useEffect(() => {
     if (isSignedInWithGoogle) {
@@ -357,11 +380,17 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     <input
                       id="quick-city"
                       type="text"
+                      list="onboarding-city-suggestions"
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
                       placeholder="Bengaluru, London, New York..."
                       className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#F0E2E4] bg-white text-sm"
                     />
+                    <datalist id="onboarding-city-suggestions">
+                      {citySuggestions.map((item) => (
+                        <option key={item} value={item} />
+                      ))}
+                    </datalist>
                   </FormField>
 
                   <FormField id="quick-tongue" label={t('onboarding.motherTongue')}>
@@ -371,16 +400,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       onChange={(e) => setMotherTongue(e.target.value)}
                       className="w-full min-h-[44px] px-3 rounded-xl border border-[#F0E2E4] bg-white text-sm"
                     >
-                      <option value="English">English</option>
-                      <option value="Hindi">Hindi</option>
-                      <option value="Kannada">Kannada</option>
-                      <option value="Gujarati">Gujarati</option>
-                      <option value="Tamil">Tamil</option>
-                      <option value="Telugu">Telugu</option>
-                      <option value="Marathi">Marathi</option>
-                      <option value="French">French</option>
-                      <option value="German">German</option>
-                      <option value="Italian">Italian</option>
+                      {motherTongueOptions.map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
                     </select>
                   </FormField>
 
@@ -391,13 +415,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       onChange={(e) => setReligion(e.target.value)}
                       className="w-full min-h-[44px] px-3 rounded-xl border border-[#F0E2E4] bg-white text-sm"
                     >
-                      <option value="Hindu">Hindu</option>
-                      <option value="Christian">Christian</option>
-                      <option value="Catholic">Catholic</option>
-                      <option value="Muslim">Muslim</option>
-                      <option value="Sikh">Sikh</option>
-                      <option value="Jain">Jain</option>
-                      <option value="Intercultural">Intercultural / Open</option>
+                      {religionOptions.map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
                     </select>
                   </FormField>
 
@@ -405,11 +427,17 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     <input
                       id="quick-country"
                       type="text"
+                      list="onboarding-country-suggestions"
                       value={country}
                       onChange={(e) => setCountry(e.target.value)}
                       placeholder="India, United Kingdom, USA..."
                       className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#F0E2E4] bg-white text-sm"
                     />
+                    <datalist id="onboarding-country-suggestions">
+                      {countrySuggestions.map((item) => (
+                        <option key={item} value={item} />
+                      ))}
+                    </datalist>
                   </FormField>
                 </div>
 

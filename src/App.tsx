@@ -23,6 +23,16 @@ import {
   updateFamilyMemberPermissionsInFirestore,
   upsertInterestInFirestore,
 } from './firebase';
+import {
+  buildMasterDataMap,
+  subscribeToMasterData,
+} from './services/masterDataService';
+import {
+  deriveLiveNotifications,
+  markAllNotificationsReadInFirestore,
+  markNotificationReadInFirestore,
+  subscribeToNotificationReadIds,
+} from './services/notificationsService';
 import type {
   AppNotification,
   AppScreen,
@@ -30,9 +40,12 @@ import type {
   ChatConversation,
   FamilyIntroRequest,
   FamilyMember,
+  InterestRecord,
   InterestStatus,
+  MasterDataItem,
   MembershipTierId,
   OnboardingDraft,
+  Profile,
   QuickHeroSearchCriteria,
   SearchFiltersState,
   SubView,
@@ -83,13 +96,16 @@ export default function App() {
   const [canAccessAdmin, setCanAccessAdmin] = useState(false);
   const [isFullAdmin, setIsFullAdmin] = useState(false);
   const [user, setUser] = useState<UserProfile>(INITIAL_USER_PROFILE);
-  const [firestoreProfiles, setFirestoreProfiles] = useState<import('./types/vowelle').Profile[]>([]);
+  const [firestoreProfiles, setFirestoreProfiles] = useState<Profile[]>([]);
+  const [profilesLoading, setProfilesLoading] = useState(true);
+  const [masterDataItems, setMasterDataItems] = useState<MasterDataItem[]>([]);
   const [onboardingDraft] = useState<OnboardingDraft>(INITIAL_ONBOARDING_DRAFT);
   const [interestMap, setInterestMap] = useState<Record<string, InterestStatus>>({});
+  const [interestRecords, setInterestRecords] = useState<InterestRecord[]>([]);
   const [shortlistIds, setShortlistIds] = useState<string[]>([]);
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [selectedChatProfileId, setSelectedChatProfileId] = useState<string | null>(null);
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notificationReadIds, setNotificationReadIds] = useState<Set<string>>(() => new Set());
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
   const [familyIntros, setFamilyIntros] = useState<FamilyIntroRequest[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -145,10 +161,11 @@ export default function App() {
         setHeroSearchFilters(null);
         setAutoOpenProfileEdit(false);
         setInterestMap({});
+        setInterestRecords([]);
         setConversations([]);
         setFamilyMembers([]);
         setFamilyIntros([]);
-        setNotifications([]);
+        setNotificationReadIds(new Set());
         setAuthReady(true);
         return;
       }
@@ -200,10 +217,25 @@ export default function App() {
 
   const currentUid = firebaseUser?.uid ?? null;
 
-  // Subscribe to real-time public profiles from Firestore
+  const masterDataMap = useMemo(
+    () => buildMasterDataMap(masterDataItems),
+    [masterDataItems]
+  );
+
+  // Subscribe to public masterData taxonomy (available both unauthenticated and authenticated)
   useEffect(() => {
+    const unsubMaster = subscribeToMasterData((items) => {
+      setMasterDataItems(items);
+    });
+    return () => unsubMaster();
+  }, []);
+
+  // Subscribe to real-time public profiles from Firestore (available unauthenticated for LandingPage)
+  useEffect(() => {
+    setProfilesLoading(true);
     const unsubProfiles = subscribeToPublicProfiles(currentUid, (profiles) => {
       setFirestoreProfiles(profiles);
+      setProfilesLoading(false);
     });
     return () => unsubProfiles();
   }, [currentUid]);
@@ -212,16 +244,23 @@ export default function App() {
   useEffect(() => {
     if (!currentUid) {
       setInterestMap({});
+      setInterestRecords([]);
       setConversations([]);
       setFamilyMembers([]);
       setFamilyIntros([]);
-      setNotifications([]);
+      setNotificationReadIds(new Set());
       return;
     }
 
-    const unsubInterests = subscribeToMyInterests(currentUid, (map) => {
-      setInterestMap(map);
-    });
+    const unsubInterests = subscribeToMyInterests(
+      currentUid,
+      (map) => {
+        setInterestMap(map);
+      },
+      (records) => {
+        setInterestRecords(records);
+      }
+    );
     const unsubConvs = subscribeToMyConversations(currentUid, (convs) => {
       setConversations(convs);
     });
@@ -230,11 +269,15 @@ export default function App() {
       (members) => setFamilyMembers(members),
       (intros) => setFamilyIntros(intros)
     );
+    const unsubNotifReads = subscribeToNotificationReadIds(currentUid, (readIds) => {
+      setNotificationReadIds(readIds);
+    });
 
     return () => {
       unsubInterests();
       unsubConvs();
       unsubFamily();
+      unsubNotifReads();
     };
   }, [currentUid]);
 
@@ -250,10 +293,14 @@ export default function App() {
   }, []);
 
   const persistIfAuthenticated = useCallback(
-    async (nextProfile: UserProfile, nextShortlist: string[]): Promise<boolean> => {
+    async (
+      nextProfile: UserProfile,
+      nextShortlist: string[],
+      options?: { markPhotoPending?: boolean }
+    ): Promise<boolean> => {
       if (!firebaseUser) return true;
       try {
-        await saveUserProfileToFirestore(firebaseUser.uid, nextProfile, nextShortlist);
+        await saveUserProfileToFirestore(firebaseUser.uid, nextProfile, nextShortlist, options);
         return true;
       } catch (err) {
         console.error('Could not persist profile to Firestore:', err);
@@ -406,12 +453,18 @@ export default function App() {
 
   const handleHeroQuickSearch = useCallback(
     (criteria: QuickHeroSearchCriteria) => {
+      const resolvedReligion =
+        criteria.religion !== 'All'
+          ? criteria.religion
+          : criteria.community !== 'All'
+          ? criteria.community
+          : 'All';
       setHeroSearchFilters({
         ageMin: criteria.ageMin,
         ageMax: criteria.ageMax,
         city: criteria.city,
         motherTongue: criteria.motherTongue,
-        religion: criteria.religion,
+        religion: resolvedReligion,
       });
       addToast(
         `Showing curated matches for ${criteria.lookingFor} (${criteria.ageMin}–${criteria.ageMax} yrs).`,
@@ -665,10 +718,17 @@ export default function App() {
 
   const handleUpdatePhoto = useCallback(
     async (photoUrl: string) => {
-      const next: UserProfile = { ...userRef.current, photoUrl };
+      const next: UserProfile = {
+        ...userRef.current,
+        photoUrl,
+        photoModerationStatus: 'pending',
+        photoModerationNote: undefined,
+      };
       userRef.current = next;
       setUser(next);
-      const saved = await persistIfAuthenticated(next, shortlistIdsRef.current);
+      const saved = await persistIfAuthenticated(next, shortlistIdsRef.current, {
+        markPhotoPending: true,
+      });
       if (saved) {
         addToast(t('toast.profileUpdated'), 'gold');
       }
@@ -696,20 +756,62 @@ export default function App() {
     setHeroSearchFilters(null);
     setAutoOpenProfileEdit(false);
     setInterestMap({});
+    setInterestRecords([]);
     setConversations([]);
     setFamilyMembers([]);
     setFamilyIntros([]);
-    setNotifications([]);
+    setNotificationReadIds(new Set());
     addToast(t('toast.signedOut'));
     navigate('landing');
   }, [addToast, firebaseUser, navigate, t]);
 
+  const notifications = useMemo<AppNotification[]>(() => {
+    if (!currentUid) return [];
+    return deriveLiveNotifications({
+      uid: currentUid,
+      interestRecords,
+      conversations,
+      familyIntros,
+      profiles: visibleProfiles,
+      readIds: notificationReadIds,
+    });
+  }, [conversations, currentUid, familyIntros, interestRecords, notificationReadIds, visibleProfiles]);
+
+  const handleMarkAllRead = useCallback(() => {
+    const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
+    if (unreadIds.length === 0) return;
+    setNotificationReadIds((prev) => {
+      const next = new Set(prev);
+      unreadIds.forEach((id) => next.add(id));
+      return next;
+    });
+    if (currentUid) {
+      void markAllNotificationsReadInFirestore(currentUid, unreadIds).catch((err) => {
+        console.error('Failed to mark all notifications read:', err);
+      });
+    }
+  }, [currentUid, notifications]);
+
   const handleSelectNotification = useCallback(
     (notif: AppNotification) => {
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
-      );
-      if (notif.targetProfileId) {
+      if (!notif.read) {
+        setNotificationReadIds((prev) => {
+          const next = new Set(prev);
+          next.add(notif.id);
+          return next;
+        });
+        if (currentUid) {
+          void markNotificationReadInFirestore(currentUid, notif.id).catch((err) => {
+            console.error('Failed to mark notification read:', err);
+          });
+        }
+      }
+      if (notif.targetTab === 'chats' && notif.targetProfileId) {
+        setSelectedChatProfileId(notif.targetProfileId);
+        navigate('app', 'chats', { kind: 'none' });
+      } else if (notif.targetTab === 'profile' && notif.category === 'family') {
+        navigate('app', 'profile', { kind: 'family-connect' });
+      } else if (notif.targetProfileId && notif.targetTab !== 'profile') {
         navigate('app', notif.targetTab, {
           kind: 'profile-detail',
           profileId: notif.targetProfileId,
@@ -718,7 +820,7 @@ export default function App() {
         navigate('app', notif.targetTab, { kind: 'none' });
       }
     },
-    [navigate]
+    [currentUid, navigate]
   );
 
   const detailProfile =
@@ -753,6 +855,9 @@ export default function App() {
       {screen === 'landing' && (
         <>
           <LandingPage
+            profiles={visibleProfiles}
+            profilesLoading={profilesLoading}
+            masterDataMap={masterDataMap}
             onOpenSignIn={() => setSignInOpen(true)}
             onStartOnboarding={() => navigate('onboarding')}
             onEnterDemoApp={(targetProfileId) => {
@@ -778,6 +883,7 @@ export default function App() {
       {screen === 'onboarding' && (
         <OnboardingFlow
           initialDraft={onboardingDraft}
+          masterDataMap={masterDataMap}
           isSignedInWithGoogle={Boolean(firebaseUser)}
           googleEmail={firebaseUser?.email ?? undefined}
           googleDisplayName={firebaseUser?.displayName ?? undefined}
@@ -815,9 +921,7 @@ export default function App() {
               user={user}
               canAccessAdmin={canAccessAdmin}
               notifications={notifications}
-              onMarkAllRead={() =>
-                setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
-              }
+              onMarkAllRead={handleMarkAllRead}
               onSelectNotification={handleSelectNotification}
               onOpenProfile={() => navigate('app', 'profile', { kind: 'none' })}
               onOpenAdmin={() => navigate('app', 'profile', { kind: 'admin' })}
@@ -1051,6 +1155,7 @@ export default function App() {
                 <SearchScreen
                   user={user}
                   profiles={visibleProfiles}
+                  masterDataMap={masterDataMap}
                   blockedIds={user.blockedProfileIds}
                   interestMap={interestMap}
                   shortlistIds={shortlistIds}
@@ -1092,6 +1197,7 @@ export default function App() {
                 <MyProfileScreen
                   user={user}
                   profiles={allProfiles}
+                  masterDataMap={masterDataMap}
                   isSignedInWithGoogle={Boolean(firebaseUser)}
                   canAccessAdmin={canAccessAdmin}
                   staffRole={staffRole}

@@ -43,8 +43,10 @@ import type {
   ChatMessage,
   FamilyIntroRequest,
   FamilyMember,
+  InterestRecord,
   InterestStatus,
   MembershipTierId,
+  PhotoModerationStatus,
   Profile,
   UserProfile,
   UserRole,
@@ -248,7 +250,7 @@ export async function uploadProfilePhotoToStorage(
   return getDownloadURL(storageRef);
 }
 
-function clampString(value: string | undefined | null, maxLen: number): string {
+export function clampString(value: string | undefined | null, maxLen: number): string {
   return (value ?? '').trim().slice(0, maxLen);
 }
 
@@ -264,7 +266,7 @@ function sanitizePhotoUrlForFirestore(url: string | undefined): string {
   return url.trim().slice(0, 500);
 }
 
-function sanitizeMembershipTier(tier: MembershipTierId | undefined): MembershipTierId {
+export function sanitizeMembershipTier(tier: MembershipTierId | undefined): MembershipTierId {
   if (tier === 'premium' || tier === 'elite' || tier === 'essential') return tier;
   return 'essential';
 }
@@ -287,7 +289,7 @@ function sanitizeVisibility(
   return 'Verified Members Only';
 }
 
-function sanitizeUserRole(role: unknown): UserRole {
+export function sanitizeUserRole(role: unknown): UserRole {
   if (
     role === 'moderator' ||
     role === 'concierge' ||
@@ -331,7 +333,24 @@ function resolveVerificationStatusFromDoc(data: {
   return 'pending';
 }
 
-function timestampToMs(ts?: unknown): number {
+export function resolvePhotoModerationStatus(data: {
+  photoModerationStatus?: unknown;
+  photoUrl?: unknown;
+}): PhotoModerationStatus {
+  if (
+    data.photoModerationStatus === 'pending' ||
+    data.photoModerationStatus === 'approved' ||
+    data.photoModerationStatus === 'rejected'
+  ) {
+    return data.photoModerationStatus;
+  }
+  if (typeof data.photoUrl === 'string' && data.photoUrl.trim().length > 0) {
+    return 'approved';
+  }
+  return 'approved';
+}
+
+export function timestampToMs(ts?: unknown): number {
   if (!ts) return 0;
   try {
     if (typeof ts === 'number') {
@@ -427,6 +446,10 @@ export interface StoredFirestoreUserDoc {
   verificationStatus?: VerificationStatus;
   verificationNote?: string;
   validUntil?: Timestamp | null;
+  photoModerationStatus?: PhotoModerationStatus;
+  photoModerationNote?: string;
+  photoModeratedAt?: Timestamp;
+  photoModeratedBy?: string;
   adminUpdatedAt?: Timestamp;
   adminUpdatedBy?: string;
   createdAt?: Timestamp;
@@ -481,8 +504,10 @@ function toFirestorePayload(
   uid: string,
   profile: UserProfile,
   shortlistIds: string[],
-  isCreate: boolean
+  isCreate: boolean,
+  options?: { markPhotoPending?: boolean }
 ) {
+  const safePhotoUrl = sanitizePhotoUrlForFirestore(profile.photoUrl);
   const base = {
     name: clampString(profile.name, 120) || 'PARINAY Member',
     email: clampString(profile.email, 180) || 'member@parinay.example',
@@ -507,7 +532,7 @@ function toFirestorePayload(
     partnerPreferencesSummary: clampString(profile.partnerPreferencesSummary, 800),
     managedBy: sanitizeManagedBy(profile.managedBy),
     phone: clampString(profile.phone, 40),
-    photoUrl: sanitizePhotoUrlForFirestore(profile.photoUrl),
+    photoUrl: safePhotoUrl,
     privacy: {
       profileVisibility: sanitizeVisibility(profile.privacy?.profileVisibility),
       photoProtection: Boolean(profile.privacy?.photoProtection),
@@ -535,7 +560,16 @@ function toFirestorePayload(
       accountStatus: 'pending_verification' as const,
       isVerified: false,
       verificationStatus: 'pending' as const,
+      ...(options?.markPhotoPending || safePhotoUrl
+        ? { photoModerationStatus: 'pending' as const }
+        : {}),
       createdAt: serverTimestamp(),
+    };
+  }
+  if (options?.markPhotoPending) {
+    return {
+      ...base,
+      photoModerationStatus: 'pending' as const,
     };
   }
   return base;
@@ -594,6 +628,8 @@ export async function loadUserProfileFromFirestore(
       verificationStatus,
       verificationNote: data.verificationNote,
       validUntil: toIsoStringOrNull(data.validUntil),
+      photoModerationStatus: resolvePhotoModerationStatus(data),
+      photoModerationNote: data.photoModerationNote,
     };
     return {
       profile,
@@ -609,7 +645,8 @@ export async function loadUserProfileFromFirestore(
 export async function saveUserProfileToFirestore(
   uid: string,
   profile: UserProfile,
-  shortlistIds: string[]
+  shortlistIds: string[],
+  options?: { markPhotoPending?: boolean }
 ): Promise<void> {
   const path = `users/${uid}`;
   const docRef = doc(db, 'users', uid);
@@ -617,13 +654,13 @@ export async function saveUserProfileToFirestore(
     const existingSnap = await getDoc(docRef);
     const isCreate = !existingSnap.exists();
     if (isCreate) {
-      const payload = toFirestorePayload(uid, profile, shortlistIds, true);
+      const payload = toFirestorePayload(uid, profile, shortlistIds, true, options);
       await setDoc(docRef, payload);
     } else {
-      const payload = toFirestorePayload(uid, profile, shortlistIds, false);
+      const payload = toFirestorePayload(uid, profile, shortlistIds, false, options);
       await updateDoc(docRef, payload);
     }
-    await syncPublicProfileToFirestore(uid, profile, isCreate);
+    await syncPublicProfileToFirestore(uid, profile, isCreate, options);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -632,6 +669,8 @@ export async function saveUserProfileToFirestore(
 interface PublicProfileSyncOptions {
   isCreate?: boolean;
   includeModerationFields?: boolean;
+  markPhotoPending?: boolean;
+  photoModerationStatus?: PhotoModerationStatus;
   verifications?: string[];
   accountStatus?: AccountStatus;
   verificationStatus?: VerificationStatus;
@@ -665,6 +704,7 @@ interface StoredPublicProfileDoc {
   membershipTier?: MembershipTierId;
   photoUrl: string;
   photoProtection: boolean;
+  photoModerationStatus?: PhotoModerationStatus;
   verifications?: string[];
   accountStatus?: AccountStatus;
   isVerified?: boolean;
@@ -685,6 +725,24 @@ export function userProfileToPublicDoc(
     .slice(0, 2)
     .join('')
     .toUpperCase();
+
+  const resolvedPhotoModerationStatus =
+    options.photoModerationStatus ??
+    (options.markPhotoPending ? 'pending' : profile.photoModerationStatus);
+  const safePhotoUrl =
+    resolvedPhotoModerationStatus === 'rejected'
+      ? ''
+      : sanitizePhotoUrlForFirestore(profile.photoUrl);
+
+  const includePhotoModerationStatus =
+    options.photoModerationStatus !== undefined ||
+    options.markPhotoPending === true ||
+    (options.isCreate === true && safePhotoUrl !== '') ||
+    (options.includeModerationFields === true && resolvedPhotoModerationStatus !== undefined);
+
+  const photoModerationPatch = includePhotoModerationStatus
+    ? { photoModerationStatus: resolvedPhotoModerationStatus ?? ('pending' as const) }
+    : {};
 
   const base: StoredPublicProfileDoc = {
     uid,
@@ -710,8 +768,9 @@ export function userProfileToPublicDoc(
     diet: clampString(profile.diet, 40) || 'Vegetarian',
     partnerPreferencesSummary: clampString(profile.partnerPreferencesSummary, 800),
     managedBy: sanitizeManagedBy(profile.managedBy),
-    photoUrl: sanitizePhotoUrlForFirestore(profile.photoUrl),
+    photoUrl: safePhotoUrl,
     photoProtection: Boolean(profile.privacy?.photoProtection),
+    ...photoModerationPatch,
     updatedAt: serverTimestamp(),
   };
 
@@ -748,11 +807,17 @@ export function userProfileToPublicDoc(
 export async function syncPublicProfileToFirestore(
   uid: string,
   profile: UserProfile,
-  isCreate = false
+  isCreate = false,
+  options?: { markPhotoPending?: boolean }
 ): Promise<void> {
-  await setDoc(doc(db, 'publicProfiles', uid), userProfileToPublicDoc(uid, profile, { isCreate }), {
-    merge: true,
-  });
+  await setDoc(
+    doc(db, 'publicProfiles', uid),
+    userProfileToPublicDoc(uid, profile, {
+      isCreate,
+      markPhotoPending: options?.markPhotoPending,
+    }),
+    { merge: true }
+  );
 }
 
 export function subscribeToPublicProfiles(
@@ -782,6 +847,8 @@ export function subscribeToPublicProfiles(
         const diet = (rawDiet || 'Vegetarian') as Profile['diet'];
         const verificationLevel: Profile['verificationLevel'] =
           d.membershipTier === 'elite' ? 'Concierge Vetted' : 'Identity Verified';
+        const effectivePhotoUrl =
+          d.photoModerationStatus === 'rejected' ? '' : d.photoUrl || '';
 
         list.push({
           id: docSnap.id,
@@ -813,12 +880,13 @@ export function subscribeToPublicProfiles(
           futureGoals: d.partnerPreferencesSummary || 'Building a warm, thoughtful partnership.',
           managedBy: d.managedBy || 'Myself',
           privateGallery: Boolean(d.photoProtection),
+          photoModerationStatus: d.photoModerationStatus,
           monogram: d.monogram || 'PM',
-          gallery: d.photoUrl
+          gallery: effectivePhotoUrl
             ? [
                 {
                   id: `${docSnap.id}-1`,
-                  src: d.photoUrl,
+                  src: effectivePhotoUrl,
                   caption: d.name,
                   location: d.city,
                   isPrivatePlaceholder: Boolean(d.photoProtection),
@@ -871,13 +939,24 @@ export function subscribeToPublicProfiles(
 
 export function subscribeToMyInterests(
   uid: string,
-  onUpdate: (map: Record<string, InterestStatus>) => void
+  onUpdate: (map: Record<string, InterestStatus>) => void,
+  onRecords?: (records: InterestRecord[]) => void
 ): () => void {
   const sentQ = query(collection(db, 'interests'), where('senderId', '==', uid));
   const recvQ = query(collection(db, 'interests'), where('receiverId', '==', uid));
 
-  let sentDocs: Array<{ receiverId: string; status: string }> = [];
-  let recvDocs: Array<{ senderId: string; status: string }> = [];
+  type RawInterestDoc = {
+    id: string;
+    senderId: string;
+    receiverId: string;
+    status: string;
+    updatedAtMs: number;
+    introducedBy?: string;
+    conciergeNote?: string;
+  };
+
+  let sentDocs: RawInterestDoc[] = [];
+  let recvDocs: RawInterestDoc[] = [];
 
   const emitMerged = () => {
     const PRECEDENCE: Record<Exclude<InterestStatus, 'none'>, number> = {
@@ -887,7 +966,13 @@ export function subscribeToMyInterests(
       declined: 1,
     };
     const merged: Record<string, InterestStatus> = {};
-    const setWithPrecedence = (partnerId: string, nextStatus: Exclude<InterestStatus, 'none'>) => {
+    const recordMap = new Map<string, InterestRecord>();
+
+    const setWithPrecedence = (
+      partnerId: string,
+      nextStatus: Exclude<InterestStatus, 'none'>,
+      raw: RawInterestDoc
+    ) => {
       if (!partnerId) return;
       const existingStatus = merged[partnerId];
       if (
@@ -896,28 +981,67 @@ export function subscribeToMyInterests(
         PRECEDENCE[nextStatus] > PRECEDENCE[existingStatus]
       ) {
         merged[partnerId] = nextStatus;
+        const normalizedRawStatus: InterestRecord['rawStatus'] =
+          raw.status === 'mutual' || raw.status === 'declined' || raw.status === 'withdrawn'
+            ? raw.status
+            : 'sent';
+        recordMap.set(partnerId, {
+          id: raw.id,
+          senderId: raw.senderId,
+          receiverId: raw.receiverId,
+          partnerId,
+          status: nextStatus,
+          rawStatus: normalizedRawStatus,
+          updatedAtMs: raw.updatedAtMs,
+          introducedBy: raw.introducedBy,
+          conciergeNote: raw.conciergeNote,
+        });
       }
     };
 
     for (const r of recvDocs) {
       if (r.status === 'withdrawn') continue;
-      if (r.status === 'sent') setWithPrecedence(r.senderId, 'received');
-      else if (r.status === 'mutual') setWithPrecedence(r.senderId, 'mutual');
-      else if (r.status === 'declined') setWithPrecedence(r.senderId, 'declined');
+      if (r.status === 'sent') setWithPrecedence(r.senderId, 'received', r);
+      else if (r.status === 'mutual') setWithPrecedence(r.senderId, 'mutual', r);
+      else if (r.status === 'declined') setWithPrecedence(r.senderId, 'declined', r);
     }
     for (const s of sentDocs) {
       if (s.status === 'withdrawn') continue;
-      if (s.status === 'mutual') setWithPrecedence(s.receiverId, 'mutual');
-      else if (s.status === 'sent') setWithPrecedence(s.receiverId, 'sent');
-      else if (s.status === 'declined') setWithPrecedence(s.receiverId, 'declined');
+      if (s.status === 'mutual') setWithPrecedence(s.receiverId, 'mutual', s);
+      else if (s.status === 'sent') setWithPrecedence(s.receiverId, 'sent', s);
+      else if (s.status === 'declined') setWithPrecedence(s.receiverId, 'declined', s);
     }
     onUpdate(merged);
+    if (onRecords) {
+      onRecords(
+        Array.from(recordMap.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+      );
+    }
   };
 
   const unsubSent = onSnapshot(
     sentQ,
     (snap) => {
-      sentDocs = snap.docs.map((d) => d.data() as { receiverId: string; status: string });
+      sentDocs = snap.docs.map((d) => {
+        const data = d.data() as {
+          senderId?: string;
+          receiverId?: string;
+          status?: string;
+          updatedAt?: Timestamp | null;
+          createdAt?: Timestamp | null;
+          introducedBy?: string;
+          conciergeNote?: string;
+        };
+        return {
+          id: d.id,
+          senderId: data.senderId || uid,
+          receiverId: data.receiverId || '',
+          status: data.status || 'sent',
+          updatedAtMs: timestampToMs(data.updatedAt) || timestampToMs(data.createdAt),
+          introducedBy: data.introducedBy,
+          conciergeNote: data.conciergeNote,
+        };
+      });
       emitMerged();
     },
     (err) => console.warn('Sent interests subscription error:', err)
@@ -926,7 +1050,26 @@ export function subscribeToMyInterests(
   const unsubRecv = onSnapshot(
     recvQ,
     (snap) => {
-      recvDocs = snap.docs.map((d) => d.data() as { senderId: string; status: string });
+      recvDocs = snap.docs.map((d) => {
+        const data = d.data() as {
+          senderId?: string;
+          receiverId?: string;
+          status?: string;
+          updatedAt?: Timestamp | null;
+          createdAt?: Timestamp | null;
+          introducedBy?: string;
+          conciergeNote?: string;
+        };
+        return {
+          id: d.id,
+          senderId: data.senderId || '',
+          receiverId: data.receiverId || uid,
+          status: data.status || 'sent',
+          updatedAtMs: timestampToMs(data.updatedAt) || timestampToMs(data.createdAt),
+          introducedBy: data.introducedBy,
+          conciergeNote: data.conciergeNote,
+        };
+      });
       emitMerged();
     },
     (err) => console.warn('Received interests subscription error:', err)
@@ -1027,9 +1170,9 @@ export function subscribeToMyConversations(
   const convMap = new Map<string, ChatConversation & { updatedAtMs: number }>();
 
   const emitAll = () => {
-    const sorted = Array.from(convMap.values())
-      .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-      .map(({ updatedAtMs: _updatedAtMs, ...conv }) => conv);
+    const sorted = Array.from(convMap.values()).sort(
+      (a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0)
+    );
     onUpdate(sorted);
   };
 
@@ -1053,6 +1196,8 @@ export function subscribeToMyConversations(
           participants: string[];
           updatedAt?: Timestamp | null;
           createdAt?: Timestamp | null;
+          introducedBy?: string;
+          conciergeNote?: string;
         };
         const partnerId = data.participants.find((p) => p !== uid) ?? convDoc.id;
         const updatedAtMs = timestampToMs(data.updatedAt) || timestampToMs(data.createdAt);
@@ -1065,12 +1210,16 @@ export function subscribeToMyConversations(
             isOnline: true,
             messages: [],
             updatedAtMs,
+            introducedBy: data.introducedBy,
+            conciergeNote: data.conciergeNote,
           });
         } else {
           convMap.set(convDoc.id, {
             ...existingConv,
             profileId: partnerId,
             updatedAtMs: Math.max(existingConv.updatedAtMs, updatedAtMs),
+            introducedBy: data.introducedBy ?? existingConv.introducedBy,
+            conciergeNote: data.conciergeNote ?? existingConv.conciergeNote,
           });
         }
 
@@ -1087,7 +1236,7 @@ export function subscribeToMyConversations(
                 const m = mDoc.data() as {
                   senderId: string;
                   text: string;
-                  type?: 'text' | 'voice' | 'attachment';
+                  type?: ChatMessage['type'];
                   attachmentName?: string | null;
                   voiceDuration?: string | null;
                   createdAt?: Timestamp | null;
@@ -1105,6 +1254,7 @@ export function subscribeToMyConversations(
                   type: m.type ?? 'text',
                   attachmentName: m.attachmentName ?? undefined,
                   voiceDuration: m.voiceDuration ?? undefined,
+                  createdAtMs: msgMs || undefined,
                 };
               });
               const existing = convMap.get(convDoc.id);
@@ -1298,6 +1448,10 @@ function mapStoredUserToAdminMember(
     verificationStatus,
     verificationNote: clampString(data.verificationNote, 500),
     validUntil: toIsoStringOrNull(data.validUntil),
+    photoModerationStatus: resolvePhotoModerationStatus(data),
+    photoModerationNote: clampString(data.photoModerationNote, 500),
+    photoModeratedAtMs: timestampToMs(data.photoModeratedAt) || undefined,
+    photoModeratedBy: data.photoModeratedBy,
     adminUpdatedBy: data.adminUpdatedBy,
     createdAtMs,
     updatedAtMs,
@@ -1309,7 +1463,7 @@ function sortAdminMembersDesc(members: AdminMemberRecord[]): AdminMemberRecord[]
   return [...members].sort((a, b) => (b.updatedAtMs || b.createdAtMs) - (a.updatedAtMs || a.createdAtMs));
 }
 
-function adminMemberToUserProfile(member: AdminMemberRecord): UserProfile {
+export function adminMemberToUserProfile(member: AdminMemberRecord): UserProfile {
   return {
     name: member.name,
     lookingFor: member.lookingFor,
@@ -1345,6 +1499,8 @@ function adminMemberToUserProfile(member: AdminMemberRecord): UserProfile {
     verificationStatus: member.verificationStatus,
     verificationNote: member.verificationNote,
     validUntil: member.validUntil,
+    photoModerationStatus: member.photoModerationStatus,
+    photoModerationNote: member.photoModerationNote,
   };
 }
 

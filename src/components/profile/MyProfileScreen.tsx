@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
+  Clock,
   Crown,
   Edit3,
   HelpCircle,
@@ -16,7 +18,13 @@ import {
 import { auth } from '../../firebase';
 import { uploadProfilePhotoToCloudinary } from '../../utils/cloudinaryUpload';
 import { useLanguage } from '../../i18n/LanguageContext';
-import type { Profile, SubView, UserProfile, UserRole } from '../../types/vowelle';
+import type {
+  MasterDataMap,
+  Profile,
+  SubView,
+  UserProfile,
+  UserRole,
+} from '../../types/vowelle';
 import { calculateProfileCompletion, formatHeightDisplay } from '../../utils/matchmaking';
 import {
   ConfirmationDialog,
@@ -30,6 +38,7 @@ import {
 interface MyProfileScreenProps {
   user: UserProfile;
   profiles: Profile[];
+  masterDataMap?: MasterDataMap;
   isSignedInWithGoogle?: boolean;
   canAccessAdmin?: boolean;
   staffRole?: UserRole;
@@ -42,21 +51,27 @@ interface MyProfileScreenProps {
   onLogout: () => void;
 }
 
-const LIFESTYLE_PRESETS = [
-  'Architecture',
-  'Fine Art',
-  'Classical Music',
-  'Slow Travel',
-  'Culinary Arts',
-  'Tennis',
-  'Literature',
-  'Family Dinners',
-  'Philanthropy',
-];
+function mergeSelectOptions(masterValues: string[], currentValue?: string): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const add = (val?: string) => {
+    const clean = (val ?? '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(clean);
+    }
+  };
+  add(currentValue);
+  for (const v of masterValues) add(v);
+  return result;
+}
 
 export const MyProfileScreen: React.FC<MyProfileScreenProps> = ({
   user,
   profiles,
+  masterDataMap,
   isSignedInWithGoogle = false,
   canAccessAdmin = false,
   staffRole = 'member',
@@ -79,6 +94,40 @@ export const MyProfileScreen: React.FC<MyProfileScreenProps> = ({
 
   const completion = calculateProfileCompletion(user);
   const blockedProfiles = profiles.filter((p) => user.blockedProfileIds.includes(p.id));
+
+  const lifestyleTags = useMemo(() => {
+    const result: string[] = [];
+    const seen = new Set<string>();
+    const add = (tag: string) => {
+      const clean = tag.trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(clean);
+      }
+    };
+    for (const tag of masterDataMap?.lifestyle_tag ?? []) add(tag);
+    for (const tag of editDraft.lifestyle ?? []) add(tag);
+    return result;
+  }, [editDraft.lifestyle, masterDataMap?.lifestyle_tag]);
+
+  const religionOptions = useMemo(
+    () => mergeSelectOptions(masterDataMap?.religion ?? [], editDraft.religion),
+    [editDraft.religion, masterDataMap?.religion]
+  );
+  const motherTongueOptions = useMemo(
+    () => mergeSelectOptions(masterDataMap?.mother_tongue ?? [], editDraft.motherTongue),
+    [editDraft.motherTongue, masterDataMap?.mother_tongue]
+  );
+  const dietOptions = useMemo(
+    () => mergeSelectOptions(masterDataMap?.diet ?? [], editDraft.diet),
+    [editDraft.diet, masterDataMap?.diet]
+  );
+  const maritalStatusOptions = useMemo(
+    () => mergeSelectOptions(masterDataMap?.marital_status ?? [], editDraft.maritalStatus),
+    [editDraft.maritalStatus, masterDataMap?.marital_status]
+  );
 
   useEffect(() => {
     if (autoOpenEdit) {
@@ -123,7 +172,7 @@ export const MyProfileScreen: React.FC<MyProfileScreenProps> = ({
         if (onUpdatePhoto) {
           await onUpdatePhoto(result.url);
         } else {
-          onUpdateUser({ ...user, photoUrl: result.url });
+          onUpdateUser({ ...user, photoUrl: result.url, photoModerationStatus: 'pending' });
         }
       } catch (err) {
         setPhotoError(
@@ -339,8 +388,39 @@ export const MyProfileScreen: React.FC<MyProfileScreenProps> = ({
         </section>
 
         <section className="bg-white border border-[#F0E2E4] rounded-2xl p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-editorial text-xl text-[#B8001F]">Photos & Videos</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="font-editorial text-xl text-[#B8001F]">Photos & Videos</h2>
+              {(user.photoUrl || user.photoModerationStatus) && (
+                <span
+                  data-testid="photo-moderation-badge"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                    user.photoModerationStatus === 'rejected'
+                      ? 'bg-[#FDF0F2] text-[#B8001F] border-[#B8001F]/30'
+                      : user.photoModerationStatus === 'pending'
+                      ? 'bg-[#FBF0D1] text-[#8C6B14] border-[#D4AF37]/50'
+                      : 'bg-[#EBF7F0] text-[#1F7A52] border-[#1F7A52]/25'
+                  }`}
+                >
+                  {user.photoModerationStatus === 'rejected' ? (
+                    <>
+                      <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                      <span>Photo Rejected</span>
+                    </>
+                  ) : user.photoModerationStatus === 'pending' ? (
+                    <>
+                      <Clock className="w-3 h-3" aria-hidden="true" />
+                      <span>Pending Review</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                      <span>Photo Approved</span>
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
             <label className="min-h-[40px] px-3.5 rounded-lg border border-[#F0E2E4] bg-[#FFFDFD] text-xs font-medium text-[#B8001F] inline-flex items-center gap-1.5 hover:bg-[#FAF4F4] cursor-pointer">
               {uploadingPhoto ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B8001F]" />
@@ -357,6 +437,17 @@ export const MyProfileScreen: React.FC<MyProfileScreenProps> = ({
               />
             </label>
           </div>
+          {user.photoModerationStatus === 'rejected' && (
+            <div
+              role="status"
+              data-testid="photo-moderation-note"
+              className="p-3 rounded-xl bg-[#FDF0F2] border border-[#B8001F]/25 text-xs text-[#7D0015] leading-relaxed"
+            >
+              <strong>Portrait requires update:</strong>{' '}
+              {user.photoModerationNote ||
+                'Your previous portrait was not approved by moderation. Please upload a clear, recent solo portrait.'}
+            </div>
+          )}
           {photoError && (
             <p role="alert" className="text-xs text-[#B8001F]">
               {photoError}
@@ -561,29 +652,123 @@ export const MyProfileScreen: React.FC<MyProfileScreenProps> = ({
               <input
                 id="edit-city"
                 type="text"
+                list="myprofile-city-options"
                 value={editDraft.city}
                 onChange={(e) => setEditDraft({ ...editDraft, city: e.target.value })}
                 className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#F0E2E4] bg-white text-sm"
               />
+              <datalist id="myprofile-city-options">
+                {(masterDataMap?.city ?? []).map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
             </FormField>
             <FormField id="edit-country" label={t('myProfile.country')}>
               <input
                 id="edit-country"
                 type="text"
+                list="myprofile-country-options"
                 value={editDraft.country}
                 onChange={(e) => setEditDraft({ ...editDraft, country: e.target.value })}
                 className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#F0E2E4] bg-white text-sm"
               />
+              <datalist id="myprofile-country-options">
+                {(masterDataMap?.country ?? []).map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+            </FormField>
+            <FormField id="edit-religion" label={t('myProfile.religion')}>
+              <select
+                id="edit-religion"
+                value={editDraft.religion ?? ''}
+                onChange={(e) => setEditDraft({ ...editDraft, religion: e.target.value })}
+                className="w-full min-h-[44px] px-3 rounded-lg border border-[#F0E2E4] bg-white text-sm"
+              >
+                {!editDraft.religion && <option value="">Select religion...</option>}
+                {religionOptions.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField id="edit-community" label={t('myProfile.community')}>
+              <input
+                id="edit-community"
+                type="text"
+                list="myprofile-community-options"
+                value={editDraft.community ?? ''}
+                onChange={(e) => setEditDraft({ ...editDraft, community: e.target.value })}
+                placeholder="e.g., Cosmopolitan, Iyer..."
+                className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#F0E2E4] bg-white text-sm"
+              />
+              <datalist id="myprofile-community-options">
+                {(masterDataMap?.community ?? []).map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+            </FormField>
+            <FormField id="edit-tongue" label={t('myProfile.motherTongue')}>
+              <select
+                id="edit-tongue"
+                value={editDraft.motherTongue}
+                onChange={(e) => setEditDraft({ ...editDraft, motherTongue: e.target.value })}
+                className="w-full min-h-[44px] px-3 rounded-lg border border-[#F0E2E4] bg-white text-sm"
+              >
+                {!editDraft.motherTongue && <option value="">Select mother tongue...</option>}
+                {motherTongueOptions.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField id="edit-marital" label={t('myProfile.maritalStatus')}>
+              <select
+                id="edit-marital"
+                value={editDraft.maritalStatus}
+                onChange={(e) => setEditDraft({ ...editDraft, maritalStatus: e.target.value })}
+                className="w-full min-h-[44px] px-3 rounded-lg border border-[#F0E2E4] bg-white text-sm"
+              >
+                {!editDraft.maritalStatus && <option value="">Select status...</option>}
+                {maritalStatusOptions.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField id="edit-diet" label={t('myProfile.diet')}>
+              <select
+                id="edit-diet"
+                value={editDraft.diet}
+                onChange={(e) => setEditDraft({ ...editDraft, diet: e.target.value })}
+                className="w-full min-h-[44px] px-3 rounded-lg border border-[#F0E2E4] bg-white text-sm"
+              >
+                {!editDraft.diet && <option value="">Select diet...</option>}
+                {dietOptions.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
             </FormField>
             <FormField id="edit-edu" label={t('myProfile.education')}>
               <input
                 id="edit-edu"
                 type="text"
+                list="myprofile-education-options"
                 value={editDraft.education}
                 onChange={(e) => setEditDraft({ ...editDraft, education: e.target.value })}
                 placeholder="e.g., MBA, MArch, MD"
                 className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#F0E2E4] bg-white text-sm"
               />
+              <datalist id="myprofile-education-options">
+                {(masterDataMap?.education ?? []).map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
             </FormField>
             <FormField id="edit-inst" label={t('myProfile.institution')}>
               <input
@@ -599,11 +784,17 @@ export const MyProfileScreen: React.FC<MyProfileScreenProps> = ({
               <input
                 id="edit-prof"
                 type="text"
+                list="myprofile-profession-options"
                 value={editDraft.profession}
                 onChange={(e) => setEditDraft({ ...editDraft, profession: e.target.value })}
                 placeholder="e.g., Senior Architect"
                 className="w-full min-h-[44px] px-3.5 rounded-lg border border-[#F0E2E4] bg-white text-sm"
               />
+              <datalist id="myprofile-profession-options">
+                {(masterDataMap?.profession ?? []).map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
             </FormField>
             <FormField id="edit-comp" label={t('myProfile.company')}>
               <input
@@ -644,24 +835,30 @@ export const MyProfileScreen: React.FC<MyProfileScreenProps> = ({
               {t('myProfile.lifestyleInterests')}
             </span>
             <div className="flex flex-wrap gap-2">
-              {LIFESTYLE_PRESETS.map((item) => {
-                const active = editDraft.lifestyle.includes(item);
-                return (
-                  <button
-                    key={item}
-                    type="button"
-                    onClick={() => toggleLifestyle(item)}
-                    aria-pressed={active}
-                    className={`min-h-[38px] px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#B8001F] text-white border-[#B8001F]'
-                        : 'bg-white text-[#240A0E] border-[#F0E2E4] hover:border-[#D4AF37]'
-                    }`}
-                  >
-                    {item}
-                  </button>
-                );
-              })}
+              {lifestyleTags.length === 0 ? (
+                <p className="text-xs text-[#6B4C51]">
+                  No lifestyle tags available right now.
+                </p>
+              ) : (
+                lifestyleTags.map((item) => {
+                  const active = editDraft.lifestyle.includes(item);
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => toggleLifestyle(item)}
+                      aria-pressed={active}
+                      className={`min-h-[38px] px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#B8001F] text-white border-[#B8001F]'
+                          : 'bg-white text-[#240A0E] border-[#F0E2E4] hover:border-[#D4AF37]'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
 

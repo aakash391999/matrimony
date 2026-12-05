@@ -15,10 +15,12 @@ import {
   doc,
   getDoc,
   getDocs,
+  query,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
   type Firestore,
 } from 'firebase/firestore';
@@ -1813,6 +1815,756 @@ describe('VOWELLE Firestore Security Rules', () => {
           })
         )
       );
+    });
+  });
+
+  describe('9. /masterData Rules Enforcement', () => {
+    it('allows unauthenticated get/list, denies member/moderator writes, and enforces full admin CRUD + validation', async () => {
+      await seedUser('member_1', { role: 'member', accountStatus: 'active' });
+      await seedUser('mod_1', { role: 'moderator', accountStatus: 'active' });
+      await seedUser('admin_1', { role: 'admin', accountStatus: 'active' });
+      await seedUser('super_1', { role: 'superadmin', accountStatus: 'active' });
+
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const now = Timestamp.now();
+        await setDoc(doc(dbFor(ctx), 'masterData', 'seed_city_mumbai'), {
+          type: 'city',
+          value: 'Mumbai',
+          isActive: true,
+          sortOrder: 10,
+          isDeleted: false,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: 'admin_1',
+        });
+      });
+
+      const unauthDb = dbFor(testEnv.unauthenticatedContext());
+      const memberDb = dbFor(testEnv.authenticatedContext('member_1'));
+      const modDb = dbFor(testEnv.authenticatedContext('mod_1'));
+      const adminDb = dbFor(testEnv.authenticatedContext('admin_1'));
+      const superDb = dbFor(testEnv.authenticatedContext('super_1'));
+
+      // Unauthenticated get & list succeed
+      await assertSucceeds(getDoc(doc(unauthDb, 'masterData', 'seed_city_mumbai')));
+      await assertSucceeds(getDocs(collection(unauthDb, 'masterData')));
+
+      // Unauthenticated, member, and moderator writes are denied
+      const memberPayload = {
+        type: 'city',
+        value: 'Pune',
+        isActive: true,
+        sortOrder: 20,
+        isDeleted: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        updatedBy: 'member_1',
+      };
+      await assertFails(setDoc(doc(unauthDb, 'masterData', 'city_unauth'), memberPayload));
+      await assertFails(setDoc(doc(memberDb, 'masterData', 'city_member'), memberPayload));
+      await assertFails(
+        updateDoc(doc(memberDb, 'masterData', 'seed_city_mumbai'), {
+          value: 'Bombay',
+          updatedAt: serverTimestamp(),
+          updatedBy: 'member_1',
+        })
+      );
+      await assertFails(deleteDoc(doc(memberDb, 'masterData', 'seed_city_mumbai')));
+
+      await assertFails(
+        setDoc(doc(modDb, 'masterData', 'city_mod'), {
+          ...memberPayload,
+          updatedBy: 'mod_1',
+        })
+      );
+      await assertFails(
+        updateDoc(doc(modDb, 'masterData', 'seed_city_mumbai'), {
+          isActive: false,
+          updatedAt: serverTimestamp(),
+          updatedBy: 'mod_1',
+        })
+      );
+      await assertFails(deleteDoc(doc(modDb, 'masterData', 'seed_city_mumbai')));
+
+      // Admin create validation failures: invalid type, empty/oversized value, invalid sortOrder, forged updatedBy, extra keys
+      await assertFails(
+        setDoc(doc(adminDb, 'masterData', 'bad_type'), {
+          type: 'zodiac',
+          value: 'Aries',
+          isActive: true,
+          sortOrder: 10,
+          isDeleted: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          updatedBy: 'admin_1',
+        })
+      );
+      await assertFails(
+        setDoc(doc(adminDb, 'masterData', 'bad_empty'), {
+          type: 'city',
+          value: '',
+          isActive: true,
+          sortOrder: 10,
+          isDeleted: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          updatedBy: 'admin_1',
+        })
+      );
+      await assertFails(
+        setDoc(doc(adminDb, 'masterData', 'bad_long'), {
+          type: 'city',
+          value: 'C'.repeat(81),
+          isActive: true,
+          sortOrder: 10,
+          isDeleted: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          updatedBy: 'admin_1',
+        })
+      );
+      await assertFails(
+        setDoc(doc(adminDb, 'masterData', 'bad_sort_neg'), {
+          type: 'city',
+          value: 'Jaipur',
+          isActive: true,
+          sortOrder: -1,
+          isDeleted: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          updatedBy: 'admin_1',
+        })
+      );
+      await assertFails(
+        setDoc(doc(adminDb, 'masterData', 'bad_sort_high'), {
+          type: 'city',
+          value: 'Jaipur',
+          isActive: true,
+          sortOrder: 10001,
+          isDeleted: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          updatedBy: 'admin_1',
+        })
+      );
+      await assertFails(
+        setDoc(doc(adminDb, 'masterData', 'bad_updated_by'), {
+          type: 'city',
+          value: 'Jaipur',
+          isActive: true,
+          sortOrder: 10,
+          isDeleted: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          updatedBy: 'super_1',
+        })
+      );
+      await assertFails(
+        setDoc(doc(adminDb, 'masterData', 'bad_extra'), {
+          type: 'city',
+          value: 'Jaipur',
+          isActive: true,
+          sortOrder: 10,
+          isDeleted: false,
+          extra: 'nope',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          updatedBy: 'admin_1',
+        })
+      );
+
+      // Admin valid create succeeds
+      await assertSucceeds(
+        setDoc(doc(adminDb, 'masterData', 'city_jaipur'), {
+          type: 'city',
+          value: 'Jaipur',
+          isActive: true,
+          sortOrder: 30,
+          isDeleted: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          updatedBy: 'admin_1',
+        })
+      );
+
+      // Update must preserve createdAt and enforce updatedBy == caller
+      await assertFails(
+        updateDoc(doc(adminDb, 'masterData', 'city_jaipur'), {
+          value: 'Pink City Jaipur',
+          createdAt: Timestamp.fromMillis(1000),
+          updatedAt: serverTimestamp(),
+          updatedBy: 'admin_1',
+        })
+      );
+      await assertFails(
+        updateDoc(doc(adminDb, 'masterData', 'city_jaipur'), {
+          value: 'Pink City Jaipur',
+          updatedAt: serverTimestamp(),
+          updatedBy: 'someone_else',
+        })
+      );
+
+      // Admin update & superadmin soft-delete + hard-delete succeed
+      await assertSucceeds(
+        updateDoc(doc(adminDb, 'masterData', 'city_jaipur'), {
+          value: 'Jaipur (Pink City)',
+          sortOrder: 25,
+          updatedAt: serverTimestamp(),
+          updatedBy: 'admin_1',
+        })
+      );
+      await assertSucceeds(
+        updateDoc(doc(superDb, 'masterData', 'city_jaipur'), {
+          isActive: false,
+          isDeleted: true,
+          updatedAt: serverTimestamp(),
+          updatedBy: 'super_1',
+        })
+      );
+      await assertSucceeds(deleteDoc(doc(superDb, 'masterData', 'city_jaipur')));
+    });
+  });
+
+  describe('10. /users/{uid} Role Assignment & Superadmin RBAC', () => {
+    it('allows superadmin to assign valid roles to others, blocks self-role-change, blocks admin/moderator, and rejects invalid roles', async () => {
+      await seedUser('super_1', { role: 'superadmin', accountStatus: 'active' });
+      await seedUser('admin_1', { role: 'admin', accountStatus: 'active' });
+      await seedUser('mod_1', { role: 'moderator', accountStatus: 'active' });
+      await seedUser('target_1', { role: 'member', accountStatus: 'active' });
+      await seedUser('target_2', { role: 'member', accountStatus: 'active' });
+      await seedUser('suspended_super', { role: 'superadmin', accountStatus: 'suspended' });
+
+      const superDb = dbFor(testEnv.authenticatedContext('super_1'));
+      const superClaimDb = dbFor(
+        testEnv.authenticatedContext('super_claim', { role: 'superadmin' })
+      );
+      const adminDb = dbFor(testEnv.authenticatedContext('admin_1'));
+      const modDb = dbFor(testEnv.authenticatedContext('mod_1'));
+      const suspendedSuperDb = dbFor(testEnv.authenticatedContext('suspended_super'));
+
+      // Admin & moderator cannot change role (on another user or self)
+      await assertFails(
+        updateDoc(doc(adminDb, 'users', 'target_1'), {
+          role: 'moderator',
+          updatedAt: serverTimestamp(),
+          adminUpdatedAt: serverTimestamp(),
+          adminUpdatedBy: 'admin_1',
+        })
+      );
+      await assertFails(
+        updateDoc(doc(adminDb, 'users', 'admin_1'), {
+          role: 'superadmin',
+          updatedAt: serverTimestamp(),
+          adminUpdatedAt: serverTimestamp(),
+          adminUpdatedBy: 'admin_1',
+        })
+      );
+      await assertFails(
+        updateDoc(doc(modDb, 'users', 'target_1'), {
+          role: 'moderator',
+          updatedAt: serverTimestamp(),
+          adminUpdatedAt: serverTimestamp(),
+          adminUpdatedBy: 'mod_1',
+        })
+      );
+
+      // Superadmin CANNOT change their own role
+      await assertFails(
+        updateDoc(doc(superDb, 'users', 'super_1'), {
+          role: 'member',
+          updatedAt: serverTimestamp(),
+          adminUpdatedAt: serverTimestamp(),
+          adminUpdatedBy: 'super_1',
+        })
+      );
+
+      // Suspended superadmin cannot change roles
+      await assertFails(
+        updateDoc(doc(suspendedSuperDb, 'users', 'target_1'), {
+          role: 'moderator',
+          updatedAt: serverTimestamp(),
+          adminUpdatedAt: serverTimestamp(),
+          adminUpdatedBy: 'suspended_super',
+        })
+      );
+
+      // Invalid role strings are denied even for superadmin
+      await assertFails(
+        updateDoc(doc(superDb, 'users', 'target_1'), {
+          role: 'root_superuser',
+          updatedAt: serverTimestamp(),
+          adminUpdatedAt: serverTimestamp(),
+          adminUpdatedBy: 'super_1',
+        })
+      );
+
+      // Active superadmin (doc role or custom claim) can assign valid roles to other users
+      await assertSucceeds(
+        updateDoc(doc(superDb, 'users', 'target_1'), {
+          role: 'concierge',
+          updatedAt: serverTimestamp(),
+          adminUpdatedAt: serverTimestamp(),
+          adminUpdatedBy: 'super_1',
+        })
+      );
+      await assertSucceeds(
+        updateDoc(doc(superClaimDb, 'users', 'target_2'), {
+          role: 'moderator',
+          updatedAt: serverTimestamp(),
+          adminUpdatedAt: serverTimestamp(),
+          adminUpdatedBy: 'super_claim',
+        })
+      );
+    });
+  });
+
+  describe('11. photoModerationStatus & /publicProfiles Moderation Guard', () => {
+    it('restricts owner photoModerationStatus to pending only while letting moderator/admin approve or reject and enforcing empty photoUrl on rejected publicProfiles', async () => {
+      await seedUser('mod_1', { role: 'moderator', accountStatus: 'active' });
+      await seedUser('admin_1', { role: 'admin', accountStatus: 'active' });
+
+      const ownerDb = dbFor(testEnv.authenticatedContext('owner_1'));
+      const modDb = dbFor(testEnv.authenticatedContext('mod_1'));
+      const adminDb = dbFor(testEnv.authenticatedContext('admin_1'));
+
+      // Owner cannot create /users or /publicProfiles with approved/rejected status or moderation metadata
+      await assertFails(
+        setDoc(
+          doc(ownerDb, 'users', 'owner_1'),
+          buildM1CreateUserPayload('owner_1', { photoModerationStatus: 'approved' })
+        )
+      );
+      await assertFails(
+        setDoc(
+          doc(ownerDb, 'users', 'owner_1'),
+          buildM1CreateUserPayload('owner_1', {
+            photoModerationStatus: 'pending',
+            photoModerationNote: 'Self approved',
+          })
+        )
+      );
+      await assertFails(
+        setDoc(
+          doc(ownerDb, 'users', 'owner_1'),
+          buildM1CreateUserPayload('owner_1', {
+            photoModerationStatus: 'pending',
+            photoModeratedBy: 'owner_1',
+          })
+        )
+      );
+      await assertFails(
+        setDoc(
+          doc(ownerDb, 'publicProfiles', 'owner_1'),
+          buildM1PublicProfilePayload('owner_1', {
+            isCreate: true,
+            overrides: { photoModerationStatus: 'approved' },
+          })
+        )
+      );
+
+      // Owner CAN create with photoModerationStatus: 'pending'
+      await assertSucceeds(
+        setDoc(
+          doc(ownerDb, 'users', 'owner_1'),
+          buildM1CreateUserPayload('owner_1', { photoModerationStatus: 'pending' })
+        )
+      );
+      await assertSucceeds(
+        setDoc(
+          doc(ownerDb, 'publicProfiles', 'owner_1'),
+          buildM1PublicProfilePayload('owner_1', {
+            isCreate: true,
+            overrides: { photoModerationStatus: 'pending' },
+          })
+        )
+      );
+
+      // Owner CANNOT self-approve or self-reject on update, nor write photoModerationNote/At/By
+      await assertFails(
+        updateDoc(
+          doc(ownerDb, 'users', 'owner_1'),
+          buildM1UpdateUserPayload('owner_1', { photoModerationStatus: 'approved' })
+        )
+      );
+      await assertFails(
+        updateDoc(
+          doc(ownerDb, 'users', 'owner_1'),
+          buildM1UpdateUserPayload('owner_1', {
+            photoModerationStatus: 'pending',
+            photoModerationNote: 'Forged note',
+          })
+        )
+      );
+      await assertFails(
+        updateDoc(doc(ownerDb, 'publicProfiles', 'owner_1'), {
+          photoModerationStatus: 'approved',
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      // Owner CAN reset photoModerationStatus to 'pending' when updating photoUrl
+      await assertSucceeds(
+        updateDoc(
+          doc(ownerDb, 'users', 'owner_1'),
+          buildM1UpdateUserPayload('owner_1', {
+            photoUrl: 'https://example.com/new-portrait.jpg',
+            photoModerationStatus: 'pending',
+          })
+        )
+      );
+
+      // Moderator cannot forge photoModeratedBy or backdate photoModeratedAt
+      await assertFails(
+        updateDoc(doc(modDb, 'users', 'owner_1'), {
+          photoModerationStatus: 'approved',
+          photoModeratedAt: serverTimestamp(),
+          photoModeratedBy: 'admin_1',
+          updatedAt: serverTimestamp(),
+          adminUpdatedAt: serverTimestamp(),
+          adminUpdatedBy: 'mod_1',
+        })
+      );
+      await assertFails(
+        updateDoc(doc(modDb, 'users', 'owner_1'), {
+          photoModerationStatus: 'approved',
+          photoModeratedAt: Timestamp.fromMillis(1000),
+          photoModeratedBy: 'mod_1',
+          updatedAt: serverTimestamp(),
+          adminUpdatedAt: serverTimestamp(),
+          adminUpdatedBy: 'mod_1',
+        })
+      );
+
+      // Moderator CAN approve photo in batch (/users + /publicProfiles + /adminAuditLogs)
+      const approveBatch = writeBatch(modDb);
+      approveBatch.update(doc(modDb, 'users', 'owner_1'), {
+        photoModerationStatus: 'approved',
+        photoModerationNote: 'Clear portrait',
+        photoModeratedAt: serverTimestamp(),
+        photoModeratedBy: 'mod_1',
+        updatedAt: serverTimestamp(),
+        adminUpdatedAt: serverTimestamp(),
+        adminUpdatedBy: 'mod_1',
+      });
+      approveBatch.set(
+        doc(modDb, 'publicProfiles', 'owner_1'),
+        {
+          uid: 'owner_1',
+          photoModerationStatus: 'approved',
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      approveBatch.set(doc(modDb, 'adminAuditLogs', 'log_approve_photo'), {
+        adminId: 'mod_1',
+        adminEmail: 'mod@parinay.example',
+        action: 'approve_photo',
+        targetUid: 'owner_1',
+        metadata: { photoModerationStatus: 'approved' },
+        createdAt: serverTimestamp(),
+      });
+      await assertSucceeds(approveBatch.commit());
+
+      // /publicProfiles rejects photoModerationStatus == 'rejected' when photoUrl is non-empty (create & update)
+      await assertFails(
+        updateDoc(doc(adminDb, 'publicProfiles', 'owner_1'), {
+          photoModerationStatus: 'rejected',
+          photoUrl: 'https://example.com/still-visible.jpg',
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertFails(
+        setDoc(
+          doc(adminDb, 'publicProfiles', 'owner_rejected_create'),
+          buildM1PublicProfilePayload('owner_rejected_create', {
+            includeModerationFields: true,
+            overrides: {
+              photoModerationStatus: 'rejected',
+              photoUrl: 'https://example.com/not-cleared.jpg',
+            },
+          })
+        )
+      );
+
+      // Admin CAN reject photo when clearing photoUrl: '' on /publicProfiles
+      const rejectBatch = writeBatch(adminDb);
+      rejectBatch.update(doc(adminDb, 'users', 'owner_1'), {
+        photoModerationStatus: 'rejected',
+        photoModerationNote: 'Group photo not allowed',
+        photoModeratedAt: serverTimestamp(),
+        photoModeratedBy: 'admin_1',
+        updatedAt: serverTimestamp(),
+        adminUpdatedAt: serverTimestamp(),
+        adminUpdatedBy: 'admin_1',
+      });
+      rejectBatch.set(
+        doc(adminDb, 'publicProfiles', 'owner_1'),
+        {
+          uid: 'owner_1',
+          photoUrl: '',
+          photoModerationStatus: 'rejected',
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      rejectBatch.set(doc(adminDb, 'adminAuditLogs', 'log_reject_photo'), {
+        adminId: 'admin_1',
+        adminEmail: 'admin@parinay.example',
+        action: 'reject_photo',
+        targetUid: 'owner_1',
+        metadata: { photoModerationStatus: 'rejected' },
+        createdAt: serverTimestamp(),
+      });
+      await assertSucceeds(rejectBatch.commit());
+    });
+  });
+
+  describe('12. Staff Analytics Reads & Concierge Matchmaking Batch', () => {
+    it('allows moderator/admin to list interests & conversations for analytics while keeping member queries participant-scoped and messages participant-only', async () => {
+      await seedUser('mod_1', { role: 'moderator', accountStatus: 'active' });
+      await seedUser('admin_1', { role: 'admin', accountStatus: 'active' });
+      await seedUser('concierge_1', { role: 'concierge', accountStatus: 'active' });
+      await seedUser('uidA', { role: 'member', accountStatus: 'active' });
+      await seedUser('uidB', { role: 'member', accountStatus: 'active' });
+      await seedUser('uidC', { role: 'member', accountStatus: 'active' });
+
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = dbFor(ctx);
+        const now = Timestamp.now();
+        await setDoc(doc(db, 'interests', 'uidA_uidB'), {
+          senderId: 'uidA',
+          receiverId: 'uidB',
+          status: 'mutual',
+          createdAt: now,
+          updatedAt: now,
+        });
+        await setDoc(doc(db, 'conversations', 'uidA__uidB'), {
+          participants: ['uidA', 'uidB'],
+          createdAt: now,
+          updatedAt: now,
+        });
+        await setDoc(doc(db, 'conversations', 'uidA__uidB', 'messages', 'm1'), {
+          senderId: 'uidA',
+          text: 'Private hello',
+          type: 'text',
+          createdAt: now,
+        });
+      });
+
+      const modDb = dbFor(testEnv.authenticatedContext('mod_1'));
+      const adminDb = dbFor(testEnv.authenticatedContext('admin_1'));
+      const conciergeDb = dbFor(testEnv.authenticatedContext('concierge_1'));
+      const uidADb = dbFor(testEnv.authenticatedContext('uidA'));
+      const uidCDb = dbFor(testEnv.authenticatedContext('uidC'));
+
+      // Staff (moderator & admin) can get & list /interests and /conversations for analytics
+      await assertSucceeds(getDoc(doc(modDb, 'interests', 'uidA_uidB')));
+      await assertSucceeds(getDocs(collection(modDb, 'interests')));
+      await assertSucceeds(getDoc(doc(modDb, 'conversations', 'uidA__uidB')));
+      await assertSucceeds(getDocs(collection(modDb, 'conversations')));
+
+      await assertSucceeds(getDocs(collection(adminDb, 'interests')));
+      await assertSucceeds(getDocs(collection(adminDb, 'conversations')));
+
+      // Even staff CANNOT read private 1-on-1 messages unless they are a participant
+      await assertFails(getDoc(doc(modDb, 'conversations', 'uidA__uidB', 'messages', 'm1')));
+      await assertFails(getDocs(collection(adminDb, 'conversations', 'uidA__uidB', 'messages')));
+
+      // Concierge & regular members cannot list all /interests or /conversations
+      await assertFails(getDocs(collection(conciergeDb, 'interests')));
+      await assertFails(getDocs(collection(conciergeDb, 'conversations')));
+      await assertFails(getDocs(collection(uidADb, 'interests')));
+      await assertFails(getDocs(collection(uidADb, 'conversations')));
+      await assertFails(getDocs(collection(uidCDb, 'interests')));
+      await assertFails(getDocs(collection(uidCDb, 'conversations')));
+
+      // Participant-scoped queries succeed for uidA, while 3rd party uidC still gets nothing / denied on direct reads
+      await assertSucceeds(
+        getDocs(query(collection(uidADb, 'interests'), where('senderId', '==', 'uidA')))
+      );
+      await assertSucceeds(
+        getDocs(
+          query(collection(uidADb, 'conversations'), where('participants', 'array-contains', 'uidA'))
+        )
+      );
+      await assertFails(getDoc(doc(uidCDb, 'conversations', 'uidA__uidB', 'messages', 'm1')));
+    });
+
+    it('allows full admin concierge matchmaking batch, denies moderator/concierge/member, and enforces /conciergeIntroductions read & immutability rules', async () => {
+      await seedUser('admin_1', { role: 'admin', accountStatus: 'active' });
+      await seedUser('mod_1', { role: 'moderator', accountStatus: 'active' });
+      await seedUser('concierge_1', { role: 'concierge', accountStatus: 'active' });
+      await seedUser('uidA', { role: 'member', accountStatus: 'active' });
+      await seedUser('uidB', { role: 'member', accountStatus: 'active' });
+      await seedUser('uidC', { role: 'member', accountStatus: 'active' });
+
+      const adminDb = dbFor(testEnv.authenticatedContext('admin_1'));
+      const modDb = dbFor(testEnv.authenticatedContext('mod_1'));
+      const conciergeDb = dbFor(testEnv.authenticatedContext('concierge_1'));
+      const uidADb = dbFor(testEnv.authenticatedContext('uidA'));
+      const uidBDb = dbFor(testEnv.authenticatedContext('uidB'));
+      const uidCDb = dbFor(testEnv.authenticatedContext('uidC'));
+
+      // Moderator, concierge, and member cannot perform concierge staff interest/conv/intro writes
+      await assertFails(
+        setDoc(doc(modDb, 'interests', 'uidA_uidB'), {
+          senderId: 'uidA',
+          receiverId: 'uidB',
+          status: 'mutual',
+          introducedBy: 'mod_1',
+          conciergeNote: 'Mod attempt',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertFails(
+        setDoc(doc(conciergeDb, 'conversations', 'uidA__uidB'), {
+          participants: ['uidA', 'uidB'],
+          introducedBy: 'concierge_1',
+          conciergeNote: 'Concierge attempt',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertFails(
+        setDoc(doc(modDb, 'conciergeIntroductions', 'intro_mod'), {
+          userAId: 'uidA',
+          userBId: 'uidB',
+          conversationId: 'uidA__uidB',
+          note: 'Mod intro',
+          adminId: 'mod_1',
+          adminEmail: 'mod@parinay.example',
+          createdAt: serverTimestamp(),
+        })
+      );
+      await assertFails(
+        setDoc(doc(uidCDb, 'conciergeIntroductions', 'intro_member'), {
+          userAId: 'uidA',
+          userBId: 'uidB',
+          conversationId: 'uidA__uidB',
+          note: 'Member intro',
+          adminId: 'uidC',
+          adminEmail: 'uidc@parinay.example',
+          createdAt: serverTimestamp(),
+        })
+      );
+
+      // Full admin executes canonical M1 concierge matchmaking batch (new interest + new conversation + intro message + conciergeIntroduction + audit log)
+      const batch = writeBatch(adminDb);
+      batch.set(doc(adminDb, 'interests', 'uidA_uidB'), {
+        senderId: 'uidA',
+        receiverId: 'uidB',
+        status: 'mutual',
+        introducedBy: 'admin_1',
+        conciergeNote: 'Shared passion for architecture and classical music.',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(adminDb, 'conversations', 'uidA__uidB'), {
+        participants: ['uidA', 'uidB'],
+        introducedBy: 'admin_1',
+        conciergeNote: 'Shared passion for architecture and classical music.',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(adminDb, 'conversations', 'uidA__uidB', 'messages', 'intro_msg_1'), {
+        senderId: 'admin_1',
+        text: 'PARINAY Concierge Introduction (A & B): Shared passion for architecture.',
+        type: 'intro',
+        createdAt: serverTimestamp(),
+      });
+      batch.set(doc(adminDb, 'conciergeIntroductions', 'intro_1'), {
+        userAId: 'uidA',
+        userBId: 'uidB',
+        conversationId: 'uidA__uidB',
+        note: 'Shared passion for architecture and classical music.',
+        adminId: 'admin_1',
+        adminEmail: 'admin@parinay.example',
+        createdAt: serverTimestamp(),
+      });
+      batch.set(doc(adminDb, 'adminAuditLogs', 'log_concierge_1'), {
+        adminId: 'admin_1',
+        adminEmail: 'admin@parinay.example',
+        action: 'concierge_introduce',
+        targetUid: 'uidA__uidB',
+        metadata: { userAId: 'uidA', userBId: 'uidB', introId: 'intro_1' },
+        createdAt: serverTimestamp(),
+      });
+      await assertSucceeds(batch.commit());
+
+      // Admin can also upgrade an existing sent interest & existing conversation in a follow-up batch
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const now = Timestamp.now();
+        await setDoc(doc(dbFor(ctx), 'interests', 'uidA_uidC'), {
+          senderId: 'uidA',
+          receiverId: 'uidC',
+          status: 'sent',
+          createdAt: now,
+          updatedAt: now,
+        });
+      });
+      const upgradeBatch = writeBatch(adminDb);
+      upgradeBatch.update(doc(adminDb, 'interests', 'uidA_uidC'), {
+        status: 'mutual',
+        introducedBy: 'admin_1',
+        conciergeNote: 'Upgraded by concierge.',
+        updatedAt: serverTimestamp(),
+      });
+      upgradeBatch.set(doc(adminDb, 'conversations', 'uidA__uidC'), {
+        participants: ['uidA', 'uidC'],
+        introducedBy: 'admin_1',
+        conciergeNote: 'Upgraded by concierge.',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      upgradeBatch.set(doc(adminDb, 'conversations', 'uidA__uidC', 'messages', 'intro_msg_2'), {
+        senderId: 'admin_1',
+        text: 'PARINAY Concierge Introduction (A & C)',
+        type: 'intro',
+        createdAt: serverTimestamp(),
+      });
+      upgradeBatch.set(doc(adminDb, 'conciergeIntroductions', 'intro_2'), {
+        userAId: 'uidA',
+        userBId: 'uidC',
+        conversationId: 'uidA__uidC',
+        note: 'Upgraded by concierge.',
+        adminId: 'admin_1',
+        adminEmail: 'admin@parinay.example',
+        createdAt: serverTimestamp(),
+      });
+      await assertSucceeds(upgradeBatch.commit());
+
+      // Moderator cannot send intro messages into conversations
+      await assertFails(
+        setDoc(doc(modDb, 'conversations', 'uidA__uidB', 'messages', 'intro_mod_msg'), {
+          senderId: 'mod_1',
+          text: 'Moderator intro attempt',
+          type: 'intro',
+          createdAt: serverTimestamp(),
+        })
+      );
+
+      // /conciergeIntroductions readable by staff (admin & moderator) and the two participants only
+      await assertSucceeds(getDoc(doc(adminDb, 'conciergeIntroductions', 'intro_1')));
+      await assertSucceeds(getDocs(collection(adminDb, 'conciergeIntroductions')));
+      await assertSucceeds(getDocs(collection(modDb, 'conciergeIntroductions')));
+      await assertSucceeds(getDoc(doc(uidADb, 'conciergeIntroductions', 'intro_1')));
+      await assertSucceeds(getDoc(doc(uidBDb, 'conciergeIntroductions', 'intro_1')));
+      await assertSucceeds(
+        getDocs(query(collection(uidADb, 'conciergeIntroductions'), where('userAId', '==', 'uidA')))
+      );
+      await assertFails(getDoc(doc(uidCDb, 'conciergeIntroductions', 'intro_1')));
+      await assertFails(getDocs(collection(uidCDb, 'conciergeIntroductions')));
+
+      // /conciergeIntroductions is immutable (update & delete denied even for admin/superadmin)
+      await seedUser('super_1', { role: 'superadmin', accountStatus: 'active' });
+      const superDb = dbFor(testEnv.authenticatedContext('super_1'));
+      await assertFails(
+        updateDoc(doc(superDb, 'conciergeIntroductions', 'intro_1'), {
+          note: 'Tampered note',
+        })
+      );
+      await assertFails(deleteDoc(doc(superDb, 'conciergeIntroductions', 'intro_1')));
     });
   });
 });

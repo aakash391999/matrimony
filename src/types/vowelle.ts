@@ -3,6 +3,91 @@ export type AuthTab = 'discover' | 'search' | 'matches' | 'chats' | 'profile';
 export type UserRole = 'member' | 'moderator' | 'concierge' | 'admin' | 'superadmin';
 export type AccountStatus = 'active' | 'pending_verification' | 'suspended' | 'banned';
 export type VerificationStatus = 'unverified' | 'pending' | 'verified' | 'rejected';
+export type PhotoModerationStatus = 'pending' | 'approved' | 'rejected';
+
+export type AdminTab =
+  | 'members'
+  | 'analytics'
+  | 'photos'
+  | 'master_data'
+  | 'concierge'
+  | 'audit_logs';
+
+export type MasterDataType =
+  | 'religion'
+  | 'community'
+  | 'city'
+  | 'country'
+  | 'mother_tongue'
+  | 'education'
+  | 'profession'
+  | 'lifestyle_tag'
+  | 'diet'
+  | 'marital_status';
+
+export interface MasterDataItem {
+  id: string;
+  type: MasterDataType;
+  value: string;
+  isActive: boolean;
+  sortOrder: number;
+  isDeleted: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+  updatedBy?: string;
+}
+
+export type MasterDataMap = Record<MasterDataType, string[]>;
+
+export type AdminAuditAction =
+  | 'verify_member'
+  | 'update_status'
+  | 'update_tier'
+  | 'assign_role'
+  | 'approve_photo'
+  | 'reject_photo'
+  | 'add_master_data'
+  | 'update_master_data'
+  | 'delete_master_data'
+  | 'concierge_introduce';
+
+export interface AdminAuditLogRecord {
+  id: string;
+  adminId: string;
+  adminEmail: string;
+  action: AdminAuditAction | string;
+  targetUid: string;
+  metadata: Record<string, unknown>;
+  createdAtMs: number;
+}
+
+export interface AdminAnalyticsSnapshot {
+  totalMembers: number;
+  activeMembers: number;
+  pendingVerification: number;
+  verifiedMembers: number;
+  suspendedOrBanned: number;
+  pendingPhotoModeration: number;
+  rejectedPhotos: number;
+  tierDistribution: Record<MembershipTierId, number>;
+  totalInterests: number;
+  mutualInterests: number;
+  mutualMatchRatePct: number;
+  conciergeIntroductions: number;
+  totalConversations: number;
+  activeConversations24h: number;
+}
+
+export interface ConciergeIntroductionRecord {
+  id: string;
+  userAId: string;
+  userBId: string;
+  conversationId: string;
+  note: string;
+  adminId: string;
+  adminEmail: string;
+  createdAtMs: number;
+}
 
 export type SubView =
   | { kind: 'none' }
@@ -105,6 +190,7 @@ export interface Profile {
   gallery: GalleryItem[];
   monogram: string;
   privateGallery?: boolean;
+  photoModerationStatus?: PhotoModerationStatus;
 }
 
 export interface SearchFiltersState {
@@ -142,6 +228,7 @@ export interface ChatMessage {
   type: 'text' | 'voice' | 'attachment' | 'intro';
   attachmentName?: string;
   voiceDuration?: string;
+  createdAtMs?: number;
 }
 
 export interface ChatConversation {
@@ -150,6 +237,21 @@ export interface ChatConversation {
   unreadCount: number;
   isOnline: boolean;
   messages: ChatMessage[];
+  updatedAtMs?: number;
+  introducedBy?: string;
+  conciergeNote?: string;
+}
+
+export interface InterestRecord {
+  id: string;
+  senderId: string;
+  receiverId: string;
+  partnerId: string;
+  status: InterestStatus;
+  rawStatus: 'sent' | 'mutual' | 'declined' | 'withdrawn';
+  updatedAtMs: number;
+  introducedBy?: string;
+  conciergeNote?: string;
 }
 
 export interface UserProfile {
@@ -193,6 +295,8 @@ export interface UserProfile {
   verificationStatus?: VerificationStatus;
   verificationNote?: string;
   validUntil?: string | null;
+  photoModerationStatus?: PhotoModerationStatus;
+  photoModerationNote?: string;
 }
 
 export interface AdminMemberRecord {
@@ -232,6 +336,10 @@ export interface AdminMemberRecord {
   verificationStatus: VerificationStatus;
   verificationNote: string;
   validUntil: string | null;
+  photoModerationStatus?: PhotoModerationStatus;
+  photoModerationNote?: string;
+  photoModeratedAtMs?: number;
+  photoModeratedBy?: string;
   adminUpdatedBy?: string;
   createdAtMs: number;
   updatedAtMs: number;
@@ -304,6 +412,8 @@ export interface AppNotification {
   read: boolean;
   targetTab: AuthTab;
   targetProfileId?: string;
+  createdAtMs?: number;
+  category?: 'interest' | 'message' | 'family' | 'concierge';
 }
 
 export interface ToastItem {

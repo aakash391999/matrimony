@@ -3,15 +3,17 @@
 ## Phase 0, Admin Operations & Hardening: Data Invariants & Access Policy
 
 ### Collections
-- `/users/{userId}`: Private member profile containing PII (`email`, `phone`, `name`, `familySummary`, `privacy` settings, `shortlistIds`, `blockedProfileIds`) and optional staff-managed moderation/tier fields (`role`, `accountStatus`, `isVerified`, `verificationStatus`, `verificationNote`, `validUntil`, `adminUpdatedAt`, `adminUpdatedBy`).
+- `/users/{userId}`: Private member profile containing PII (`email`, `phone`, `name`, `familySummary`, `privacy` settings, `shortlistIds`, `blockedProfileIds`) and optional staff-managed moderation/tier fields (`role`, `accountStatus`, `isVerified`, `verificationStatus`, `verificationNote`, `validUntil`, `photoModerationStatus`, `photoModerationNote`, `photoModeratedAt`, `photoModeratedBy`, `adminUpdatedAt`, `adminUpdatedBy`).
   - Subcollections:
     - `/users/{userId}/familyMembers/{memberId}`: Owner-scoped family circle members with strict schema and bounds validation.
     - `/users/{userId}/familyIntros/{introId}`: Owner-scoped family introduction requests with strict schema and bounds validation.
-    - `/users/{userId}/notifications/{notifId}`: Owner-scoped notifications.
-- `/publicProfiles/{userId}`: Non-PII public discovery projection (`allow read: if true` for landing preview and discovery). Restricted strictly to `allowedPublicProfileKeys()` and MUST NEVER contain `email`, `phone`, `blockedProfileIds`, `shortlistIds`, `role`, `verificationNote`, `adminUpdatedBy`, `adminUpdatedAt`, or `validUntil`.
+    - `/users/{userId}/notifications/{notifId}`: Owner-scoped notification read markers (`^[a-zA-Z0-9_-]{1,128}$`).
+- `/publicProfiles/{userId}`: Non-PII public discovery projection (`allow read: if true` for landing preview and discovery). Restricted strictly to `allowedPublicProfileKeys()` (including `photoModerationStatus`) and MUST NEVER contain `email`, `phone`, `blockedProfileIds`, `shortlistIds`, `role`, `verificationNote`, `photoModerationNote`, `photoModeratedAt`, `photoModeratedBy`, `adminUpdatedBy`, `adminUpdatedAt`, or `validUntil`. When `photoModerationStatus == 'rejected'`, `photoUrl` MUST be `''`.
+- `/masterData/{itemId}`: Publicly readable non-PII taxonomy values (`religion`, `community`, `city`, `country`, `mother_tongue`, `education`, `profession`, `lifestyle_tag`, `diet`, `marital_status`) managed exclusively (`create`, `update`, `delete`) by active full admins (`admin` / `superadmin`).
+- `/conciergeIntroductions/{introId}`: Append-only record of full-admin concierge introductions (`get`, `list` for active staff or either introduced member; `create` for full admins; `update` and `delete` strictly denied).
 - `/adminAuditLogs/{logId}`: Append-only audit log for admin and moderator actions (`get`, `list`, `create` for active staff; `update` and `delete` strictly denied).
-- `/interests/{interestId}`: Canonical `${senderId}_${receiverId}` member-to-member interest records with role-gated state transitions.
-- `/conversations/{conversationId}` (with `/messages/{messageId}`): Canonical sorted `${uidA}__${uidB}` participant-gated 1-on-1 conversations (creation gated on an existing `'mutual'` `/interests` document) and immutable append-only messages.
+- `/interests/{interestId}`: Canonical `${senderId}_${receiverId}` member-to-member interest records with role-gated state transitions (plus full-admin concierge `'mutual'` creation/update and staff analytics reads).
+- `/conversations/{conversationId}` (with `/messages/{messageId}`): Canonical sorted `${uidA}__${uidB}` participant-gated 1-on-1 conversations (creation gated on an existing `'mutual'` `/interests` document or full-admin concierge introduction) and immutable append-only messages (participant-only reads preserved).
 - All other paths: Explicitly denied by default catch-all rule (`allow read, write: if false;`).
 
 ### Ownership, Authentication & Staff RBAC Invariants
@@ -34,10 +36,11 @@
      - `verifications.size() <= 1` and only `'Google Verified Account'` if non-empty
      - `validUntil`, `adminUpdatedAt`, `adminUpdatedBy`, `verificationNote` absent
    - `allow update`:
-     - **Branch A (Owner self-update)**: `isValidId(userId) && isOwner(userId)`, `uid` and `createdAt` immutable, `updatedAt == request.time`, and `affectedKeys().hasOnly(mutableUserKeys())` — strictly excluding `membershipTier`, `verifications`, `role`, `accountStatus`, `isVerified`, `verificationStatus`, `verificationNote`, `validUntil`, `adminUpdatedAt`, and `adminUpdatedBy`. Regular members CANNOT self-upgrade `membershipTier` on `/users/{userId}`.
-     - **Branch B (Staff moderation / admin tier update)**: Active staff (`isValidId(userId)`), valid schema, `uid` and `createdAt` immutable, `updatedAt == request.time`, `adminUpdatedBy == request.auth.uid`, `adminUpdatedAt == request.time`, cannot suspend/ban own `uid` or reactivate self when suspended/banned, and `affectedKeys().hasOnly(...)`:
-       - Moderators: `['isVerified', 'verificationStatus', 'verifications', 'verificationNote', 'accountStatus', 'updatedAt', 'adminUpdatedAt', 'adminUpdatedBy']`.
-       - Full admins: Moderator keys plus `['membershipTier', 'validUntil']`. `role` is never mutable from client rules.
+     - **Branch A (Owner self-update)**: `isValidId(userId) && isOwner(userId)`, `uid` and `createdAt` immutable, `updatedAt == request.time`, and `affectedKeys().hasOnly(mutableUserKeys())` — strictly excluding `membershipTier`, `verifications`, `role`, `accountStatus`, `isVerified`, `verificationStatus`, `verificationNote`, `validUntil`, `photoModerationNote`, `photoModeratedAt`, `photoModeratedBy`, `adminUpdatedAt`, and `adminUpdatedBy`. Owners may only set `photoModerationStatus` to `'pending'` (cannot self-approve or self-reject). Regular members CANNOT self-upgrade `membershipTier` on `/users/{userId}`.
+     - **Branch B (Staff moderation / admin tier / superadmin role update)**: Active staff (`isValidId(userId)`), valid schema, `uid` and `createdAt` immutable, `updatedAt == request.time`, `adminUpdatedBy == request.auth.uid`, `adminUpdatedAt == request.time`, cannot suspend/ban own `uid` or reactivate self when suspended/banned, and `affectedKeys().hasOnly(...)`:
+       - Moderators: `['isVerified', 'verificationStatus', 'verifications', 'verificationNote', 'accountStatus', 'photoModerationStatus', 'photoModerationNote', 'photoModeratedAt', 'photoModeratedBy', 'updatedAt', 'adminUpdatedAt', 'adminUpdatedBy']`.
+       - Full admins: Moderator keys plus `['membershipTier', 'validUntil']`. Regular `admin` cannot mutate `role`.
+       - Superadmins (`claimRole == 'superadmin'` or `docRole == 'superadmin'`): Full admin keys plus `'role'`, strictly restricted to `userId != request.auth.uid` (superadmins cannot mutate their own role).
    - `allow delete`: Only `isValidId(userId) && isOwner(userId)`.
 4. **Member-Owned Family Connect Subcollections (`/users/{userId}/familyMembers/{memberId}` & `/users/{userId}/familyIntros/{introId}`)**:
    - Strictly owner-scoped (`isValidId(userId) && isOwner(userId)` for `read`, `create`, `update`, `delete`; `isValidId(memberId)` / `isValidId(introId)` on writes).
@@ -45,34 +48,39 @@
    - `familyIntros/{introId}` `create`: requires exact keys `['id', 'profileId', 'requestedBy', 'proposedDate', 'proposedTime', 'format', 'status', 'sharedFields', 'note']`, `id == introId`, `isValidId(profileId)`, `requestedBy` (1..120), `proposedDate` (1..80), `proposedTime` (1..40), `format in ['Private Video Tea', 'Concierge Facilitated Call', 'In-Person Family Dinner']`, `status in ['Pending', 'Confirmed', 'Declined']`, `sharedFields` list (`<= 10`), and `note` (`<= 500`). `update` restricts `affectedKeys()` to mutable fields with the same bounds.
 5. **Non-PII & Anti-Forgery Rules on `/publicProfiles/{userId}`**:
    - `allow read: if true;`
-   - `allow create`: Requires `isSignedIn()`, `isValidId(userId)`, `hasAll(['uid', 'name', 'updatedAt'])`, `hasOnly(allowedPublicProfileKeys())`, `incoming().uid == userId`, bounded `name` (1..120), `updatedAt == request.time`, and field bounds on any present optional key (including `photoUrl == '' || photoUrl.matches('^(/|https?://).*')` with `size() <= 500`, rejecting `javascript:` and `data:` URIs).
-     - Owners must have `membershipTier` absent, `'essential'`, or matching `/users/$(userId).membershipTier` if `/users/$(userId)` exists (preventing self-escalation while permitting recreation after an admin upgrade), and cannot forge `isVerified == true`, `verificationStatus` outside `['unverified', 'pending']`, `accountStatus` outside `['active', 'pending_verification']`, or `verifications` beyond `['Google Verified Account']`.
+   - `allow create`: Requires `isSignedIn()`, `isValidId(userId)`, `hasAll(['uid', 'name', 'updatedAt'])`, `hasOnly(allowedPublicProfileKeys())`, `incoming().uid == userId`, bounded `name` (1..120), `updatedAt == request.time`, and field bounds on any present optional key (including `photoUrl == '' || photoUrl.matches('^(/|https?://).*')` with `size() <= 500`, rejecting `javascript:` and `data:` URIs, plus `photoModerationStatus in ['pending', 'approved', 'rejected']` and `photoModerationStatus == 'rejected' => photoUrl == ''`).
+     - Owners must have `membershipTier` absent, `'essential'`, or matching `/users/$(userId).membershipTier` if `/users/$(userId)` exists (preventing self-escalation while permitting recreation after an admin upgrade), `photoModerationStatus` absent or `'pending'`, and cannot forge `isVerified == true`, `verificationStatus` outside `['unverified', 'pending']`, `accountStatus` outside `['active', 'pending_verification']`, or `verifications` beyond `['Google Verified Account']`.
      - Moderators (`!isFull`) creating a missing `/publicProfiles/{userId}` document must keep `membershipTier` absent, `'essential'`, or matching `/users/{userId}.membershipTier`.
-   - `allow update`: Requires `isSignedIn()`, `isValidId(userId)`, `uid == userId` (immutable if present), `updatedAt == request.time`, `affectedKeys().hasOnly(allowedPublicProfileKeys())`, and validates bounds ONLY on `affectedKeys()` so legacy documents remain updatable.
-     - Owners CANNOT mutate `membershipTier`, `verifications`, `isVerified`, `verificationStatus`, or `accountStatus`.
+   - `allow update`: Requires `isSignedIn()`, `isValidId(userId)`, `uid == userId` (immutable if present), `updatedAt == request.time`, `affectedKeys().hasOnly(allowedPublicProfileKeys())`, enforces rejected-photo empty `photoUrl` invariant, and validates bounds ONLY on `affectedKeys()` so legacy documents remain updatable.
+     - Owners CANNOT mutate `membershipTier`, `verifications`, `isVerified`, `verificationStatus`, or `accountStatus`, and may only set `photoModerationStatus` to `'pending'`.
      - Moderators CANNOT mutate `membershipTier`. Only full admins may mutate `membershipTier` on `/publicProfiles/{userId}`.
-6. **Audit Trail (`/adminAuditLogs/{logId}`)**:
+6. **Master Data (`/masterData/{itemId}`)**:
+   - `allow read: if true;` (non-PII taxonomy for unauthenticated landing and onboarding).
+   - `allow create, update, delete`: Strictly `isFullAdmin()` (`admin` / `superadmin`) with `isValidId(itemId)`, exact 8 keys `['type', 'value', 'isActive', 'sortOrder', 'isDeleted', 'createdAt', 'updatedAt', 'updatedBy']`, bounded `value` (1..80), `sortOrder` in `0..10000`, `updatedBy == request.auth.uid`, and `request.time` timestamps.
+7. **Concierge Introductions (`/conciergeIntroductions/{introId}`)**:
+   - `allow get, list`: `isAdminStaff()` OR participant (`userAId == uid || userBId == uid`).
+   - `allow create`: `isFullAdmin()`, exact 7 keys, `userAId != userBId`, `adminId == request.auth.uid`, `note <= 500`, `createdAt == request.time`.
+   - `allow update, delete: if false;`
+8. **Audit Trail (`/adminAuditLogs/{logId}`)**:
    - `allow get, create: if isAdminStaff() && isValidId(logId);`
    - `allow list: if isAdminStaff();`
    - `allow update, delete: if false;`
-7. **Interests (`/interests/{interestId}`)**:
-   - `allow get`: Requires `isSignedIn() && isValidId(interestId)` and either existing document participation (`senderId == uid || receiverId == uid`), OR when `resource == null`, `interestId` matches `^${uid}_[a-zA-Z0-9_-]+$` or `^[a-zA-Z0-9_-]+_${uid}$` so pre-create `getDoc(reverseRef)` checks succeed cleanly without exposing third-party IDs.
-   - `allow list`: `isSignedIn() && (existing().senderId == request.auth.uid || existing().receiverId == request.auth.uid)`.
-   - `allow create`: `isSignedIn()`, `isValidId(interestId)`, exact keys `['senderId', 'receiverId', 'status', 'createdAt', 'updatedAt']`, `senderId == request.auth.uid`, `isValidId(receiverId)`, `senderId != receiverId`, `interestId == senderId + '_' + receiverId`, `status == 'sent'` ONLY, `createdAt == request.time`, `updatedAt == request.time`.
-   - `allow update`: `isSignedIn()`, `isValidId(interestId)`, `affectedKeys().hasOnly(['status', 'updatedAt'])`, `createdAt == existing().createdAt`, `updatedAt == request.time`, and strict role-gated state transitions:
-     - Sender (`existing().senderId == request.auth.uid`): `sent -> withdrawn` or `withdrawn -> sent` only.
-     - Receiver (`existing().receiverId == request.auth.uid`): `sent -> mutual` or `sent -> declined` only.
+9. **Interests (`/interests/{interestId}`)**:
+   - `allow get`: Active staff (`isAdminStaff()`) OR `isSignedIn() && isValidId(interestId)` with existing document participation (`senderId == uid || receiverId == uid`), OR when `resource == null`, `interestId` matches `^${uid}_[a-zA-Z0-9_-]+$` or `^[a-zA-Z0-9_-]+_${uid}$` so pre-create `getDoc(reverseRef)` checks succeed cleanly without exposing third-party IDs.
+   - `allow list`: `isAdminStaff()` OR `isSignedIn() && (existing().senderId == request.auth.uid || existing().receiverId == request.auth.uid)`.
+   - `allow create`: Member canonical `'sent'` create OR full-admin concierge `'mutual'` create (`introducedBy == request.auth.uid`, optional `conciergeNote <= 500`).
+   - `allow update`: Member role-gated transitions OR full-admin concierge `'mutual'` update (`introducedBy == request.auth.uid`).
    - `allow delete: if false;`
-8. **Conversations & Messages (`/conversations/{conversationId}` & `/messages/{messageId}`)**:
+10. **Conversations & Messages (`/conversations/{conversationId}` & `/messages/{messageId}`)**:
    - `/conversations/{conversationId}`:
-     - `allow get`: Requires `isSignedIn() && isValidId(conversationId)` and either existing participation (`request.auth.uid in existing().participants`), OR when `resource == null`, `conversationId` matches `^${uid}__[a-zA-Z0-9_-]+$` or `^[a-zA-Z0-9_-]+__${uid}$`.
-     - `allow list`: `isSignedIn() && request.auth.uid in existing().participants`.
-     - `allow create`: `isSignedIn()`, `isValidId(conversationId)`, exact keys `['participants', 'createdAt', 'updatedAt']`, `participants` is a 2-element list of valid sorted distinct IDs (`participants[0] < participants[1]`), `conversationId == participants[0] + '__' + participants[1]`, `request.auth.uid in participants`, `createdAt == request.time && updatedAt == request.time`, AND requires an existing `'mutual'` `/interests` document for `${p0}_${p1}` or `${p1}_${p0}`.
-     - `allow update`: Participant only (`isSignedIn() && isValidId(conversationId) && request.auth.uid in existing().participants`), `affectedKeys().hasOnly(['updatedAt'])`, and `updatedAt == request.time` (blocks participant injection and `createdAt` tampering).
+     - `allow get`: Active staff (`isAdminStaff()`) OR participant / pre-create canonical participant check.
+     - `allow list`: `isAdminStaff()` OR `isSignedIn() && request.auth.uid in existing().participants`.
+     - `allow create`: Member create (requires existing `'mutual'` `/interests` doc) OR full-admin concierge create (`introducedBy == request.auth.uid`).
+     - `allow update`: Participant (`affectedKeys().hasOnly(['updatedAt'])`) OR full-admin concierge update (`affectedKeys().hasOnly(['updatedAt', 'introducedBy', 'conciergeNote'])`).
      - `allow delete: if false;`
    - `/conversations/{conversationId}/messages/{messageId}`:
-     - `allow read`: `isSignedIn() && isValidId(conversationId)` and conversation exists with `request.auth.uid in get(...).data.participants`.
-     - `allow create`: Participant of existing conversation, `isValidId(messageId)`, `keys().hasAll(['senderId', 'text', 'type', 'createdAt'])`, `keys().hasOnly(['senderId', 'text', 'type', 'attachmentName', 'voiceDuration', 'createdAt'])`, `senderId == request.auth.uid`, `text` (1..2000), `type in ['text', 'voice', 'attachment', 'intro']`, optional `attachmentName` (`null` or `<= 200`), optional `voiceDuration` (`null` or `<= 32`), `createdAt == request.time`.
+     - `allow read`: Strictly participant-only (`isSignedIn() && isValidId(conversationId)` and conversation exists with `request.auth.uid in get(...).data.participants`). Staff CANNOT read private member messages.
+     - `allow create`: Participant of existing conversation OR full-admin concierge `'intro'` message (`(exists(convPath) || existsAfter(convPath))`, `senderId == request.auth.uid`, `type == 'intro'`).
      - `allow update, delete: if false;`
 
 ### Anti-Abuse & Payload Bounds

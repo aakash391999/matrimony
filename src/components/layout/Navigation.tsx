@@ -565,27 +565,40 @@ export const AuthenticatedTopBar: React.FC<AuthenticatedTopBarProps> = ({
                   )}
                 </div>
                 <div className="divide-y divide-[#F0E2E4] max-h-80 overflow-y-auto">
-                  {notifications.map((notif) => (
-                    <button
-                      key={notif.id}
-                      type="button"
-                      onClick={() => {
-                        setDropdownOpen(false);
-                        onSelectNotification(notif);
-                      }}
-                      className={`w-full text-left px-4 py-3.5 hover:bg-[#FFFDFD] transition-colors cursor-pointer ${
-                        notif.read ? 'bg-white' : 'bg-[#FFFDFD]/70'
-                      }`}
+                  {notifications.length === 0 ? (
+                    <div
+                      className="px-4 py-8 text-center space-y-1.5"
+                      data-testid="notifications-empty-state"
                     >
-                      <div className="flex items-baseline justify-between gap-2">
-                        <p className="text-sm font-medium text-[#240A0E]">{notif.title}</p>
-                        <span className="text-[11px] text-[#6B4C51] shrink-0">
-                          {notif.timestamp}
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#6B4C51] mt-1 leading-relaxed">{notif.body}</p>
-                    </button>
-                  ))}
+                      <Bell className="w-5 h-5 text-[#D4AF37] mx-auto" aria-hidden="true" />
+                      <p className="text-sm font-medium text-[#240A0E]">All caught up</p>
+                      <p className="text-xs text-[#6B4C51]">
+                        New interests, messages, and family introductions will appear here.
+                      </p>
+                    </div>
+                  ) : (
+                    notifications.map((notif) => (
+                      <button
+                        key={notif.id}
+                        type="button"
+                        onClick={() => {
+                          setDropdownOpen(false);
+                          onSelectNotification(notif);
+                        }}
+                        className={`w-full text-left px-4 py-3.5 hover:bg-[#FFFDFD] transition-colors cursor-pointer ${
+                          notif.read ? 'bg-white' : 'bg-[#FFFDFD]/70'
+                        }`}
+                      >
+                        <div className="flex items-baseline justify-between gap-2">
+                          <p className="text-sm font-medium text-[#240A0E]">{notif.title}</p>
+                          <span className="text-[11px] text-[#6B4C51] shrink-0">
+                            {notif.timestamp}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#6B4C51] mt-1 leading-relaxed">{notif.body}</p>
+                      </button>
+                    ))
+                  )}
                 </div>
               </div>
             </>

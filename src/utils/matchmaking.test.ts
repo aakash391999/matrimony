@@ -12,7 +12,26 @@ import {
   parseLocationToRoute,
   validateOnboardingStep,
 } from './matchmaking';
-import type { OnboardingDraft, Profile, UserProfile } from '../types/vowelle';
+import type {
+  AdminMemberRecord,
+  ChatConversation,
+  FamilyIntroRequest,
+  InterestRecord,
+  MasterDataItem,
+  OnboardingDraft,
+  Profile,
+  UserProfile,
+} from '../types/vowelle';
+import {
+  buildMasterDataMap,
+  mergeMasterDataWithProfiles,
+  sortMasterDataItems,
+} from '../services/masterDataService';
+import {
+  deriveLiveNotifications,
+  sanitizeNotificationId,
+} from '../services/notificationsService';
+import { computeAnalyticsFromSnapshots } from '../services/adminService';
 
 const sampleProfiles: Profile[] = [
   {
@@ -572,4 +591,488 @@ test('filterProfiles supports seeded religions, mother tongues, diets, professio
     filterProfiles(seededSet, DEFAULT_SEARCH_FILTERS, 'Carnegie Mellon').map((p) => p.id),
     ['groom08']
   );
+});
+
+test('buildMasterDataMap & mergeMasterDataWithProfiles filter, sort, deduplicate, and merge taxonomy cleanly', () => {
+  const items: MasterDataItem[] = [
+    {
+      id: 'c1',
+      type: 'city',
+      value: 'Zurich',
+      isActive: true,
+      sortOrder: 30,
+      isDeleted: false,
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      id: 'c2',
+      type: 'city',
+      value: 'Bengaluru',
+      isActive: true,
+      sortOrder: 10,
+      isDeleted: false,
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      id: 'c3',
+      type: 'city',
+      value: 'Ahmedabad',
+      isActive: true,
+      sortOrder: 10,
+      isDeleted: false,
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      id: 'c4_dup',
+      type: 'city',
+      value: ' bengaluru ',
+      isActive: true,
+      sortOrder: 20,
+      isDeleted: false,
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      id: 'c5_inactive',
+      type: 'city',
+      value: 'Inactive City',
+      isActive: false,
+      sortOrder: 1,
+      isDeleted: false,
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      id: 'c6_deleted',
+      type: 'city',
+      value: 'Deleted City',
+      isActive: true,
+      sortOrder: 1,
+      isDeleted: true,
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      id: 'c7_blank',
+      type: 'city',
+      value: '   ',
+      isActive: true,
+      sortOrder: 1,
+      isDeleted: false,
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      id: 'r1',
+      type: 'religion',
+      value: 'Hindu',
+      isActive: true,
+      sortOrder: 10,
+      isDeleted: false,
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+    {
+      id: 'd1',
+      type: 'diet',
+      value: 'Vegetarian',
+      isActive: true,
+      sortOrder: 10,
+      isDeleted: false,
+      createdAtMs: 1000,
+      updatedAtMs: 1000,
+    },
+  ];
+
+  // sortMasterDataItems orders by type, then sortOrder, then value ('   ' < 'Deleted City' < 'Inactive City')
+  const sortedCities = sortMasterDataItems(items.filter((i) => i.type === 'city'));
+  assert.equal(sortedCities[0].id, 'c7_blank');
+  assert.equal(sortedCities[1].id, 'c6_deleted');
+  assert.equal(sortedCities[2].id, 'c5_inactive');
+
+  // buildMasterDataMap filters inactive/deleted/blank, sorts by sortOrder & value, and deduplicates case-insensitively
+  const map = buildMasterDataMap(items);
+  assert.deepEqual(map.city, ['Ahmedabad', 'Bengaluru', 'Zurich']);
+  assert.deepEqual(map.religion, ['Hindu']);
+  assert.deepEqual(map.diet, ['Vegetarian']);
+  assert.deepEqual(map.country, []);
+
+  // mergeMasterDataWithProfiles appends profile values without duplicating existing entries (case-insensitive)
+  const extraProfiles: Profile[] = [
+    {
+      ...sampleProfiles[0],
+      id: 'p_merge_1',
+      city: 'London',
+      country: 'United Kingdom',
+      motherTongue: 'Hindi',
+      education: 'MA Art History',
+      profession: 'Art Curator',
+      diet: 'Vegetarian',
+      maritalStatus: 'Never Married',
+      religionOrHeritage: 'Hindu · Iyer',
+      lifestyleInterests: ['Architecture', 'Classical Music', 'Travel'],
+    },
+    {
+      ...sampleProfiles[1],
+      id: 'p_merge_2',
+      city: 'zurich', // case-insensitive duplicate of Zurich
+      country: 'Switzerland',
+      motherTongue: 'German',
+      education: 'MBA Finance',
+      profession: 'Private Equity Director',
+      diet: 'Omnivore',
+      maritalStatus: 'Never Married',
+      religionOrHeritage: 'Member · Cosmopolitan', // 'Member' should be ignored for religion
+      lifestyleInterests: ['Skiing', 'Travel'],
+    },
+  ];
+
+  const merged = mergeMasterDataWithProfiles(map, extraProfiles);
+  assert.deepEqual(merged.city, ['Ahmedabad', 'Bengaluru', 'Zurich', 'London']);
+  assert.deepEqual(merged.country, ['United Kingdom', 'Switzerland']);
+  assert.deepEqual(merged.religion, ['Hindu']);
+  assert.deepEqual(merged.community, ['Iyer', 'Cosmopolitan']);
+  assert.deepEqual(merged.diet, ['Vegetarian', 'Omnivore']);
+  assert.deepEqual(merged.lifestyle_tag, ['Architecture', 'Classical Music', 'Travel', 'Skiing']);
+});
+
+test('deriveLiveNotifications derives interest, concierge, message, and family notifications with valid read tracking and safe IDs', () => {
+  const VALID_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+
+  // Empty uid returns []
+  assert.deepEqual(
+    deriveLiveNotifications({
+      uid: '',
+      interestRecords: [],
+      conversations: [],
+      familyIntros: [],
+      profiles: sampleProfiles,
+      readIds: new Set(),
+    }),
+    []
+  );
+
+  const now = Date.now();
+  const interestRecords: InterestRecord[] = [
+    {
+      id: 'p1_me',
+      senderId: 'p1',
+      receiverId: 'me_uid',
+      partnerId: 'p1',
+      status: 'received',
+      rawStatus: 'sent',
+      updatedAtMs: now - 300_000,
+    },
+    {
+      id: 'me_p2',
+      senderId: 'me_uid',
+      receiverId: 'p2',
+      partnerId: 'p2',
+      status: 'sent',
+      rawStatus: 'sent',
+      updatedAtMs: now - 250_000,
+    },
+    {
+      id: 'p3_mutual',
+      senderId: 'p3',
+      receiverId: 'me_uid',
+      partnerId: 'p3',
+      status: 'mutual',
+      rawStatus: 'mutual',
+      updatedAtMs: now - 200_000,
+    },
+    {
+      id: 'concierge_pair.with:special/chars',
+      senderId: 'me_uid',
+      receiverId: 'p1',
+      partnerId: 'p1',
+      status: 'mutual',
+      rawStatus: 'mutual',
+      updatedAtMs: now - 100_000,
+      introducedBy: 'admin_1',
+      conciergeNote: 'Shared love of design.',
+    },
+  ];
+
+  const conversations: ChatConversation[] = [
+    {
+      id: 'me_uid__p1',
+      profileId: 'p1',
+      unreadCount: 1,
+      isOnline: true,
+      updatedAtMs: now - 50_000,
+      messages: [
+        {
+          id: 'm_me',
+          senderId: 'me',
+          text: 'Hi Ananya!',
+          timestamp: '10:00 AM',
+          type: 'text',
+          createdAtMs: now - 90_000,
+        },
+        {
+          id: 'm_recv',
+          senderId: 'p1',
+          text: 'Lovely to connect with you!',
+          timestamp: '10:05 AM',
+          type: 'text',
+          createdAtMs: now - 50_000,
+        },
+      ],
+    },
+    {
+      id: 'me_uid__p2',
+      profileId: 'p2',
+      unreadCount: 0,
+      isOnline: false,
+      updatedAtMs: now - 80_000,
+      messages: [
+        {
+          id: 'm_only_me',
+          senderId: 'me',
+          text: 'Only outgoing message',
+          timestamp: '09:00 AM',
+          type: 'text',
+          createdAtMs: now - 80_000,
+        },
+      ],
+    },
+    {
+      id: 'conv_concierge_very_long_' + 'x'.repeat(120),
+      profileId: 'p2',
+      unreadCount: 1,
+      isOnline: true,
+      updatedAtMs: now - 20_000,
+      messages: [
+        {
+          id: 'm_intro',
+          senderId: 'admin_1',
+          text: 'PARINAY Concierge introduced you both.',
+          timestamp: '10:15 AM',
+          type: 'intro',
+          createdAtMs: now - 20_000,
+        },
+      ],
+    },
+  ];
+
+  const familyIntros: FamilyIntroRequest[] = [
+    {
+      id: 'fam_pending',
+      profileId: 'p1',
+      requestedBy: 'Mother',
+      proposedDate: '2026-12-20',
+      proposedTime: '18:00 IST',
+      format: 'Private Video Tea',
+      status: 'Pending',
+      sharedFields: ['Education'],
+      note: 'Tea call',
+    },
+    {
+      id: 'fam_confirmed',
+      profileId: 'p2',
+      requestedBy: 'Father',
+      proposedDate: '2026-12-21',
+      proposedTime: '19:00 IST',
+      format: 'Concierge Facilitated Call',
+      status: 'Confirmed',
+      sharedFields: ['Family Values'],
+      note: 'Already confirmed',
+    },
+  ];
+
+  const readNotifId = sanitizeNotificationId('int_recv_p1_me');
+  const notifications = deriveLiveNotifications({
+    uid: 'me_uid',
+    interestRecords,
+    conversations,
+    familyIntros,
+    profiles: sampleProfiles,
+    readIds: new Set([readNotifId]),
+  });
+
+  // Should derive: 1 received interest + 1 mutual + 1 concierge interest + 2 incoming convs + 1 pending family intro = 6
+  assert.equal(notifications.length, 6);
+
+  // Every generated id must satisfy Firestore doc ID regex ^[a-zA-Z0-9_-]{1,128}$
+  for (const n of notifications) {
+    assert.ok(VALID_ID_REGEX.test(n.id), `Invalid notification id: ${n.id}`);
+  }
+
+  // Sorted descending by createdAtMs (newest first, family intro with 0 last)
+  assert.equal(notifications[0].category, 'concierge');
+  assert.equal(notifications[0].title, 'Concierge Introduction Note');
+  assert.equal(notifications[1].category, 'message');
+  assert.equal(notifications[1].title, 'New Message from Ananya Rao');
+  assert.equal(notifications[notifications.length - 1].category, 'family');
+  assert.equal(notifications[notifications.length - 1].targetTab, 'profile');
+
+  // Read state tracking matches readIds
+  const recvNotif = notifications.find((n) => n.id === readNotifId);
+  assert.ok(recvNotif);
+  assert.equal(recvNotif.read, true);
+  assert.equal(notifications[0].read, false);
+
+  // Concierge mutual interest details
+  const conciergeInterestNotif = notifications.find((n) => n.id.startsWith('concierge_'));
+  assert.ok(conciergeInterestNotif);
+  assert.equal(conciergeInterestNotif.title, 'Concierge Introduction');
+  assert.equal(conciergeInterestNotif.targetTab, 'chats');
+  assert.match(conciergeInterestNotif.body, /Shared love of design/);
+
+  // Regular mutual interest uses fallback name when profile missing
+  const mutualNotif = notifications.find((n) => n.id === 'int_mutual_p3_mutual');
+  assert.ok(mutualNotif);
+  assert.equal(mutualNotif.title, 'Mutual Match Confirmed');
+  assert.match(mutualNotif.body, /PARINAY Member/);
+});
+
+test('computeAnalyticsFromSnapshots aggregates member counts, moderation queue, tiers, match rate, and 24h conversations accurately', () => {
+  const makeMember = (
+    uid: string,
+    overrides: Partial<AdminMemberRecord> = {}
+  ): AdminMemberRecord => ({
+    uid,
+    name: `Member ${uid}`,
+    email: `${uid}@parinay.example`,
+    phone: '+91 98200 00000',
+    lookingFor: 'Bride',
+    age: 28,
+    heightCm: 170,
+    city: 'Mumbai',
+    country: 'India',
+    religion: 'Hindu',
+    community: 'All Communities',
+    motherTongue: 'Hindi',
+    maritalStatus: 'Never Married',
+    headline: 'Headline',
+    about: 'About',
+    education: 'MBA',
+    institution: 'IIM',
+    profession: 'Architect',
+    company: 'Studio',
+    familySummary: 'Warm family',
+    lifestyle: ['Travel'],
+    diet: 'Vegetarian',
+    partnerPreferencesSummary: 'Kindness',
+    managedBy: 'Myself',
+    membershipTier: 'essential',
+    photoUrl: 'https://example.com/photo.jpg',
+    verifications: ['Google Verified Account'],
+    privacy: {
+      profileVisibility: 'Verified Members Only',
+      photoProtection: true,
+      hideLastActive: false,
+      allowFamilySuggestions: true,
+    },
+    blockedProfileIds: [],
+    shortlistIds: [],
+    role: 'member',
+    accountStatus: 'active',
+    isVerified: false,
+    verificationStatus: 'pending',
+    verificationNote: '',
+    validUntil: null,
+    photoModerationStatus: 'approved',
+    createdAtMs: 1_700_000_000_000,
+    updatedAtMs: 1_700_000_000_000,
+    ...overrides,
+  });
+
+  const nowMs = 1_700_100_000_000;
+  const members: AdminMemberRecord[] = [
+    makeMember('m1', {
+      accountStatus: 'active',
+      isVerified: true,
+      verificationStatus: 'verified',
+      membershipTier: 'elite',
+      photoModerationStatus: 'approved',
+    }),
+    makeMember('m2', {
+      accountStatus: 'pending_verification',
+      isVerified: false,
+      verificationStatus: 'pending',
+      membershipTier: 'premium',
+      photoModerationStatus: 'pending',
+      photoUrl: 'https://example.com/m2.jpg',
+    }),
+    makeMember('m3', {
+      accountStatus: 'active',
+      isVerified: false,
+      verificationStatus: 'pending',
+      membershipTier: 'essential',
+      photoModerationStatus: 'pending',
+      photoUrl: '', // Empty photoUrl should NOT count toward pendingPhotoModeration
+    }),
+    makeMember('m4', {
+      accountStatus: 'suspended',
+      isVerified: false,
+      verificationStatus: 'rejected',
+      membershipTier: 'essential',
+      photoModerationStatus: 'rejected',
+      photoUrl: '',
+    }),
+    makeMember('m5', {
+      accountStatus: 'banned',
+      isVerified: true,
+      verificationStatus: 'verified',
+      membershipTier: 'premium',
+      photoModerationStatus: 'approved',
+    }),
+  ];
+
+  const interests = [
+    { status: 'sent' },
+    { status: 'mutual' },
+    { status: 'mutual', introducedBy: 'admin_1' },
+    { status: 'declined' },
+    { status: 'withdrawn' }, // Excluded from totalInterests
+  ];
+
+  const conversations = [
+    { updatedAtMs: nowMs - 3_600_000, introducedBy: 'admin_1' }, // Within 24h
+    { createdAtMs: nowMs - 86_400_000 }, // Exact 24h boundary (included)
+    { updatedAtMs: nowMs - 86_400_001 }, // Older than 24h (excluded)
+  ];
+
+  const analytics = computeAnalyticsFromSnapshots({
+    members,
+    interests,
+    conversations,
+    conciergeIntroductionsCount: 4,
+    nowMs,
+  });
+
+  assert.equal(analytics.totalMembers, 5);
+  assert.equal(analytics.activeMembers, 2);
+  assert.equal(analytics.pendingVerification, 2);
+  assert.equal(analytics.verifiedMembers, 2);
+  assert.equal(analytics.suspendedOrBanned, 2);
+  assert.equal(analytics.pendingPhotoModeration, 1);
+  assert.equal(analytics.rejectedPhotos, 1);
+  assert.deepEqual(analytics.tierDistribution, {
+    essential: 2,
+    premium: 2,
+    elite: 1,
+  });
+  assert.equal(analytics.totalInterests, 4);
+  assert.equal(analytics.mutualInterests, 2);
+  assert.equal(analytics.mutualMatchRatePct, 50);
+  assert.equal(analytics.conciergeIntroductions, 4);
+  assert.equal(analytics.totalConversations, 3);
+  assert.equal(analytics.activeConversations24h, 2);
+
+  // Fallback concierge count & zero-interest divide-by-zero protection
+  const emptyAnalytics = computeAnalyticsFromSnapshots({
+    members: [],
+    interests: [{ status: 'withdrawn' }],
+    conversations: [{ updatedAtMs: nowMs, introducedBy: 'admin_1' }],
+    nowMs,
+  });
+  assert.equal(emptyAnalytics.totalInterests, 0);
+  assert.equal(emptyAnalytics.mutualMatchRatePct, 0);
+  assert.equal(emptyAnalytics.conciergeIntroductions, 1);
 });

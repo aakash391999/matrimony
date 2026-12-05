@@ -1,10 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   BadgeCheck,
+  BarChart3,
+  Camera,
+  ClipboardList,
   Crown,
+  Database,
   Filter,
+  HeartHandshake,
   Lock,
   RefreshCw,
   Search,
@@ -12,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   UserCheck,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -23,15 +29,32 @@ import {
   updateAdminMemberVerification,
 } from '../../firebase';
 import { useLanguage } from '../../i18n/LanguageContext';
+import {
+  fetchAdminAnalytics,
+  subscribeToAdminAuditLogs,
+  subscribeToConciergeIntroductions,
+  updateAdminMemberRole,
+} from '../../services/adminService';
+import { subscribeToMasterData } from '../../services/masterDataService';
 import type {
   AccountStatus,
+  AdminAnalyticsSnapshot,
+  AdminAuditLogRecord,
   AdminMemberRecord,
+  AdminTab,
+  ConciergeIntroductionRecord,
+  MasterDataItem,
   MembershipTierId,
   ToastItem,
   UserRole,
   VerificationStatus,
 } from '../../types/vowelle';
 import { ConfirmationDialog, EditorialImage, FormField, Modal } from '../ui/Primitives';
+import { AdminAnalyticsTab } from './AdminAnalyticsTab';
+import { AdminAuditLogsTab } from './AdminAuditLogsTab';
+import { AdminConciergeTab } from './AdminConciergeTab';
+import { AdminMasterDataTab } from './AdminMasterDataTab';
+import { AdminPhotoModerationTab } from './AdminPhotoModerationTab';
 
 interface AdminPanelScreenProps {
   currentUid: string | null;
@@ -41,6 +64,7 @@ interface AdminPanelScreenProps {
   isFullAdmin: boolean;
   onBack: () => void;
   onToast: (message: string, tone?: ToastItem['tone']) => void;
+  initialTab?: AdminTab;
 }
 
 const PRESET_VERIFICATION_BADGES = [
@@ -49,6 +73,14 @@ const PRESET_VERIFICATION_BADGES = [
   'Academic & Career Verified',
   'Video Liveness Verified',
   'Concierge Vetted',
+];
+
+const ASSIGNABLE_ROLES: UserRole[] = [
+  'member',
+  'moderator',
+  'concierge',
+  'admin',
+  'superadmin',
 ];
 
 function formatDateTime(ms?: number): string {
@@ -124,12 +156,22 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   isFullAdmin,
   onBack,
   onToast,
+  initialTab = 'members',
 }) => {
   const { t } = useLanguage();
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
   const [members, setMembers] = useState<AdminMemberRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Additional Admin Subscriptions (Analytics, Master Data, Concierge, Audit Logs)
+  const [masterDataItems, setMasterDataItems] = useState<MasterDataItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLogRecord[]>([]);
+  const [conciergeIntros, setConciergeIntros] = useState<ConciergeIntroductionRecord[]>([]);
+  const [analytics, setAnalytics] = useState<AdminAnalyticsSnapshot | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
 
   // Search & multi-filter state
   const [searchQuery, setSearchQuery] = useState('');
@@ -154,7 +196,11 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   const [clearValidUntil, setClearValidUntil] = useState(false);
   const [explicitlyClearedValidUntil, setExplicitlyClearedValidUntil] = useState(false);
 
-  const [savingSection, setSavingSection] = useState<'verification' | 'status' | 'tier' | null>(null);
+  const [roleDraft, setRoleDraft] = useState<UserRole>('member');
+
+  const [savingSection, setSavingSection] = useState<
+    'verification' | 'status' | 'tier' | 'role' | null
+  >(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const selectedMember = useMemo(
@@ -165,13 +211,17 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   useEffect(() => {
     if (!canAccessAdmin || !currentUid) {
       setMembers([]);
+      setMasterDataItems([]);
+      setAuditLogs([]);
+      setConciergeIntros([]);
+      setAnalytics(null);
       setLoading(false);
       return;
     }
 
     setLoading(true);
     setLoadError(null);
-    const unsubscribe = subscribeToAdminMembers(
+    const unsubMembers = subscribeToAdminMembers(
       (list) => {
         setMembers(list);
         setLoading(false);
@@ -183,8 +233,50 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
       }
     );
 
-    return () => unsubscribe();
+    const unsubMasterData = subscribeToMasterData((items) => {
+      setMasterDataItems(items);
+    });
+
+    const unsubAuditLogs = subscribeToAdminAuditLogs((logs) => {
+      setAuditLogs(logs);
+    });
+
+    const unsubConcierge = subscribeToConciergeIntroductions((items) => {
+      setConciergeIntros(items);
+    });
+
+    return () => {
+      unsubMembers();
+      unsubMasterData();
+      unsubAuditLogs();
+      unsubConcierge();
+    };
   }, [canAccessAdmin, currentUid]);
+
+  const refreshAnalytics = useCallback(
+    async (memberList: AdminMemberRecord[] = members) => {
+      if (!canAccessAdmin || !currentUid) return;
+      setAnalyticsLoading(true);
+      setAnalyticsError(null);
+      try {
+        const snapshot = await fetchAdminAnalytics(memberList);
+        setAnalytics(snapshot);
+      } catch (err) {
+        setAnalyticsError(
+          err instanceof Error ? err.message : 'Unable to compute platform analytics.'
+        );
+      } finally {
+        setAnalyticsLoading(false);
+      }
+    },
+    [canAccessAdmin, currentUid, members]
+  );
+
+  useEffect(() => {
+    if (canAccessAdmin && currentUid && activeTab === 'analytics' && !analytics && !analyticsLoading) {
+      void refreshAnalytics(members);
+    }
+  }, [activeTab, analytics, analyticsLoading, canAccessAdmin, currentUid, members, refreshAnalytics]);
 
   // Sync draft state when opening a member modal
   const openManageMember = (member: AdminMemberRecord) => {
@@ -206,6 +298,8 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
     setValidUntilDraft(toDateInputValue(member.validUntil));
     setClearValidUntil(false);
     setExplicitlyClearedValidUntil(false);
+
+    setRoleDraft(member.role);
     setActionError(null);
   };
 
@@ -216,6 +310,9 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
     try {
       const list = await fetchAdminMembers();
       setMembers(list);
+      if (activeTab === 'analytics') {
+        await refreshAnalytics(list);
+      }
       onToast(t('admin.refreshed'), 'gold');
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to refresh member records.');
@@ -231,6 +328,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
     let essential = 0;
     let premium = 0;
     let elite = 0;
+    let pendingPhotos = 0;
 
     for (const m of members) {
       if (m.verificationStatus === 'pending' || m.accountStatus === 'pending_verification') {
@@ -241,6 +339,9 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
       }
       if (m.accountStatus === 'suspended' || m.accountStatus === 'banned') {
         restricted += 1;
+      }
+      if (m.photoUrl.trim().length > 0 && m.photoModerationStatus === 'pending') {
+        pendingPhotos += 1;
       }
       if (m.membershipTier === 'elite') elite += 1;
       else if (m.membershipTier === 'premium') premium += 1;
@@ -255,6 +356,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
       essential,
       premium,
       elite,
+      pendingPhotos,
     };
   }, [members]);
 
@@ -410,6 +512,32 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
     }
   };
 
+  const handleSaveRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMember || !currentUid) return;
+    if (staffRole !== 'superadmin' || selectedMember.uid === currentUid) return;
+    setSavingSection('role');
+    setActionError(null);
+    try {
+      await updateAdminMemberRole({
+        targetMember: selectedMember,
+        role: roleDraft,
+        adminUid: currentUid,
+        adminEmail: currentEmail,
+      });
+      onToast(
+        `Assigned role "${roleDraft}" to ${selectedMember.name}.`,
+        'gold'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update staff role.';
+      setActionError(msg);
+      onToast(msg, 'burgundy');
+    } finally {
+      setSavingSection(null);
+    }
+  };
+
   // Unauthorized / Unauthenticated Defense-in-Depth Guard
   if (!canAccessAdmin || !currentUid) {
     return (
@@ -435,11 +563,56 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   }
 
   const isSelfSelected = selectedMember?.uid === currentUid;
+  const canEditMemberRole = staffRole === 'superadmin' && !isSelfSelected;
+  const activeMasterDataCount = masterDataItems.filter((i) => !i.isDeleted).length;
+
+  const tabs: Array<{
+    id: AdminTab;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }> = [
+    {
+      id: 'members',
+      label: t('admin.tab.members'),
+      icon: <Users className="w-4 h-4" />,
+      badge: members.length,
+    },
+    {
+      id: 'analytics',
+      label: t('admin.tab.analytics'),
+      icon: <BarChart3 className="w-4 h-4" />,
+    },
+    {
+      id: 'photos',
+      label: t('admin.tab.photos'),
+      icon: <Camera className="w-4 h-4" />,
+      badge: kpis.pendingPhotos > 0 ? kpis.pendingPhotos : undefined,
+    },
+    {
+      id: 'master_data',
+      label: t('admin.tab.master_data'),
+      icon: <Database className="w-4 h-4" />,
+      badge: activeMasterDataCount > 0 ? activeMasterDataCount : undefined,
+    },
+    {
+      id: 'concierge',
+      label: t('admin.tab.concierge'),
+      icon: <HeartHandshake className="w-4 h-4" />,
+      badge: conciergeIntros.length > 0 ? conciergeIntros.length : undefined,
+    },
+    {
+      id: 'audit_logs',
+      label: t('admin.tab.audit_logs'),
+      icon: <ClipboardList className="w-4 h-4" />,
+      badge: auditLogs.length > 0 ? auditLogs.length : undefined,
+    },
+  ];
 
   return (
     <div data-testid="admin-panel-screen" className="space-y-6">
       {/* Editorial Operations Header */}
-      <section className="rounded-2xl bg-[#FBF9F5] border border-[#E8DED4] p-5 sm:p-7">
+      <section className="rounded-2xl bg-[#FBF9F5] border border-[#E8DED4] p-5 sm:p-7 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -476,222 +649,391 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
             <span>{refreshing ? 'Refreshing...' : t('admin.refresh')}</span>
           </button>
         </div>
-      </section>
 
-      {/* KPI Summary Cards */}
-      <section aria-label="Member operations summary" className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
-        <div className="bg-white border border-[#E8DED4] rounded-2xl p-4 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[#6B4C51]">
-            <span>{t('admin.kpiTotal')}</span>
-            <Users className="w-4 h-4 text-[#8C1C30]" />
-          </div>
-          <p className="font-editorial text-2xl text-[#1E1B18] tabular-nums">{kpis.total}</p>
-          <p className="text-[11px] text-[#6B4C51]">Registered /users</p>
-        </div>
-
-        <div className="bg-white border border-[#E8DED4] rounded-2xl p-4 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[#6B4C51]">
-            <span>{t('admin.kpiPending')}</span>
-            <Sparkles className="w-4 h-4 text-[#C5A059]" />
-          </div>
-          <p className="font-editorial text-2xl text-[#8C6B14] tabular-nums">
-            {kpis.pendingVerification}
-          </p>
-          <p className="text-[11px] text-[#6B4C51]">Awaiting trust review</p>
-        </div>
-
-        <div className="bg-white border border-[#E8DED4] rounded-2xl p-4 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[#6B4C51]">
-            <span>{t('admin.kpiVerified')}</span>
-            <UserCheck className="w-4 h-4 text-[#1F7A52]" />
-          </div>
-          <p className="font-editorial text-2xl text-[#1F7A52] tabular-nums">{kpis.verified}</p>
-          <p className="text-[11px] text-[#6B4C51]">Identity vetted</p>
-        </div>
-
-        <div className="bg-white border border-[#E8DED4] rounded-2xl p-4 space-y-1">
-          <div className="flex items-center justify-between text-xs text-[#6B4C51]">
-            <span>{t('admin.kpiRestricted')}</span>
-            <ShieldAlert className="w-4 h-4 text-[#B8001F]" />
-          </div>
-          <p className="font-editorial text-2xl text-[#B8001F] tabular-nums">{kpis.restricted}</p>
-          <p className="text-[11px] text-[#6B4C51]">Suspended or banned</p>
-        </div>
-
-        <div className="col-span-2 lg:col-span-1 bg-[#1E1B18] text-[#FBF9F5] border border-[#C5A059]/60 rounded-2xl p-4 space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-[#E5C55C]">
-            <span>{t('admin.kpiTiers')}</span>
-            <Crown className="w-4 h-4 text-[#E5C55C]" />
-          </div>
-          <div className="flex items-baseline justify-between gap-2 text-xs tabular-nums pt-0.5">
-            <span>
-              <strong className="font-editorial text-lg text-white">{kpis.essential}</strong> Ess
-            </span>
-            <span>
-              <strong className="font-editorial text-lg text-white">{kpis.premium}</strong> Prem
-            </span>
-            <span>
-              <strong className="font-editorial text-lg text-[#E5C55C]">{kpis.elite}</strong> Elite
-            </span>
-          </div>
-          <p className="text-[11px] text-[#FBF9F5]/70">Live tier distribution</p>
-        </div>
-      </section>
-
-      {/* Search & Filter Toolbar */}
-      <section className="bg-white border border-[#E8DED4] rounded-2xl p-4 sm:p-5 space-y-3.5">
-        <div className="flex flex-col lg:flex-row gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-[#6B4C51] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              data-testid="admin-search-input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t('admin.searchPlaceholder')}
-              aria-label={t('admin.searchPlaceholder')}
-              className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-sm text-[#1E1B18] placeholder:text-[#6B4C51]/70 focus:outline-none focus:border-[#8C1C30]"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <select
-              aria-label="Filter by account status"
-              value={accountStatusFilter}
-              onChange={(e) => setAccountStatusFilter(e.target.value as 'all' | AccountStatus)}
-              className="min-h-[44px] px-3 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-xs sm:text-sm text-[#1E1B18]"
-            >
-              <option value="all">Status: All</option>
-              <option value="active">Active</option>
-              <option value="pending_verification">Pending Verification</option>
-              <option value="suspended">Suspended</option>
-              <option value="banned">Banned</option>
-            </select>
-
-            <select
-              aria-label="Filter by verification status"
-              value={verificationFilter}
-              onChange={(e) => setVerificationFilter(e.target.value as 'all' | VerificationStatus)}
-              className="min-h-[44px] px-3 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-xs sm:text-sm text-[#1E1B18]"
-            >
-              <option value="all">Verification: All</option>
-              <option value="pending">Pending</option>
-              <option value="verified">Verified</option>
-              <option value="unverified">Unverified</option>
-              <option value="rejected">Rejected</option>
-            </select>
-
-            <select
-              aria-label="Filter by membership tier"
-              value={tierFilter}
-              onChange={(e) => setTierFilter(e.target.value as 'all' | MembershipTierId)}
-              className="min-h-[44px] px-3 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-xs sm:text-sm text-[#1E1B18]"
-            >
-              <option value="all">Tier: All</option>
-              <option value="essential">Essential</option>
-              <option value="premium">Premium</option>
-              <option value="elite">Elite</option>
-            </select>
-
-            <select
-              aria-label="Filter by role"
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
-              className="min-h-[44px] px-3 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-xs sm:text-sm text-[#1E1B18]"
-            >
-              <option value="all">Role: All</option>
-              <option value="member">Member</option>
-              <option value="moderator">Moderator</option>
-              <option value="concierge">Concierge</option>
-              <option value="admin">Admin</option>
-              <option value="superadmin">Superadmin</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B4C51]">
-          <span className="inline-flex items-center gap-1.5">
-            <Filter className="w-3.5 h-3.5 text-[#C5A059]" />
-            <span>
-              Showing <strong className="text-[#1E1B18] tabular-nums">{filteredMembers.length}</strong> of{' '}
-              <strong className="text-[#1E1B18] tabular-nums">{members.length}</strong> members
-            </span>
-          </span>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="font-medium text-[#8C1C30] hover:underline cursor-pointer"
-            >
-              Reset all filters
-            </button>
-          )}
-        </div>
-      </section>
-
-      {loadError && (
-        <div
-          role="alert"
-          className="p-4 rounded-2xl bg-[#FDECEC] border border-[#F5B8C2] text-sm text-[#8C1C30] flex items-start gap-3"
+        {/* 6-Tab Navigation Strip */}
+        <nav
+          aria-label="Admin console sections"
+          className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 border-t border-[#E8DED4]"
         >
-          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-semibold">Firestore Query Notice</p>
-            <p className="text-xs mt-0.5 leading-relaxed">{loadError}</p>
-          </div>
-        </div>
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`admin-tab-${tab.id}`}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[40px] px-3.5 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#8C1C30] text-white border-[#8C1C30] shadow-xs'
+                    : 'bg-white text-[#1E1B18] border-[#E8DED4] hover:border-[#C5A059]'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+                {tab.badge !== undefined && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums ${
+                      active ? 'bg-white/20 text-white' : 'bg-[#FBF9F5] text-[#6B4C51]'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </section>
+
+      {activeTab === 'analytics' && (
+        <AdminAnalyticsTab
+          members={members}
+          analytics={analytics}
+          loading={analyticsLoading}
+          error={analyticsError}
+          onRefresh={() => void refreshAnalytics()}
+        />
       )}
 
-      {/* Member Directory */}
-      {loading ? (
-        <div className="bg-white border border-[#E8DED4] rounded-2xl p-8 text-center text-sm text-[#6B4C51]">
-          Loading member records from Firestore...
-        </div>
-      ) : filteredMembers.length === 0 ? (
-        <div className="bg-white border border-[#E8DED4] rounded-2xl p-10 text-center space-y-3">
-          <p className="font-editorial text-xl text-[#1E1B18]">No matching members found</p>
-          <p className="text-sm text-[#6B4C51]">
-            {hasActiveFilters
-              ? 'Adjust your search terms or filter dropdowns to see more member dossiers.'
-              : 'No member documents exist in /users yet.'}
-          </p>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="min-h-[40px] px-4 rounded-xl bg-[#8C1C30] text-white text-xs font-medium cursor-pointer"
+      {activeTab === 'photos' && (
+        <AdminPhotoModerationTab
+          members={members}
+          currentUid={currentUid}
+          currentEmail={currentEmail}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'master_data' && (
+        <AdminMasterDataTab
+          items={masterDataItems}
+          isFullAdmin={isFullAdmin}
+          currentUid={currentUid}
+          currentEmail={currentEmail}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'concierge' && (
+        <AdminConciergeTab
+          members={members}
+          introductions={conciergeIntros}
+          isFullAdmin={isFullAdmin}
+          currentUid={currentUid}
+          currentEmail={currentEmail}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'audit_logs' && (
+        <AdminAuditLogsTab logs={auditLogs} members={members} />
+      )}
+
+      {activeTab === 'members' && (
+        <>
+          {/* KPI Summary Cards */}
+          <section aria-label="Member operations summary" className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+            <div className="bg-white border border-[#E8DED4] rounded-2xl p-4 space-y-1">
+              <div className="flex items-center justify-between text-xs text-[#6B4C51]">
+                <span>{t('admin.kpiTotal')}</span>
+                <Users className="w-4 h-4 text-[#8C1C30]" />
+              </div>
+              <p className="font-editorial text-2xl text-[#1E1B18] tabular-nums">{kpis.total}</p>
+              <p className="text-[11px] text-[#6B4C51]">Registered /users</p>
+            </div>
+
+            <div className="bg-white border border-[#E8DED4] rounded-2xl p-4 space-y-1">
+              <div className="flex items-center justify-between text-xs text-[#6B4C51]">
+                <span>{t('admin.kpiPending')}</span>
+                <Sparkles className="w-4 h-4 text-[#C5A059]" />
+              </div>
+              <p className="font-editorial text-2xl text-[#8C6B14] tabular-nums">
+                {kpis.pendingVerification}
+              </p>
+              <p className="text-[11px] text-[#6B4C51]">Awaiting trust review</p>
+            </div>
+
+            <div className="bg-white border border-[#E8DED4] rounded-2xl p-4 space-y-1">
+              <div className="flex items-center justify-between text-xs text-[#6B4C51]">
+                <span>{t('admin.kpiVerified')}</span>
+                <UserCheck className="w-4 h-4 text-[#1F7A52]" />
+              </div>
+              <p className="font-editorial text-2xl text-[#1F7A52] tabular-nums">{kpis.verified}</p>
+              <p className="text-[11px] text-[#6B4C51]">Identity vetted</p>
+            </div>
+
+            <div className="bg-white border border-[#E8DED4] rounded-2xl p-4 space-y-1">
+              <div className="flex items-center justify-between text-xs text-[#6B4C51]">
+                <span>{t('admin.kpiRestricted')}</span>
+                <ShieldAlert className="w-4 h-4 text-[#B8001F]" />
+              </div>
+              <p className="font-editorial text-2xl text-[#B8001F] tabular-nums">{kpis.restricted}</p>
+              <p className="text-[11px] text-[#6B4C51]">Suspended or banned</p>
+            </div>
+
+            <div className="col-span-2 lg:col-span-1 bg-[#1E1B18] text-[#FBF9F5] border border-[#C5A059]/60 rounded-2xl p-4 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-[#E5C55C]">
+                <span>{t('admin.kpiTiers')}</span>
+                <Crown className="w-4 h-4 text-[#E5C55C]" />
+              </div>
+              <div className="flex items-baseline justify-between gap-2 text-xs tabular-nums pt-0.5">
+                <span>
+                  <strong className="font-editorial text-lg text-white">{kpis.essential}</strong> Ess
+                </span>
+                <span>
+                  <strong className="font-editorial text-lg text-white">{kpis.premium}</strong> Prem
+                </span>
+                <span>
+                  <strong className="font-editorial text-lg text-[#E5C55C]">{kpis.elite}</strong> Elite
+                </span>
+              </div>
+              <p className="text-[11px] text-[#FBF9F5]/70">Live tier distribution</p>
+            </div>
+          </section>
+
+          {/* Search & Filter Toolbar */}
+          <section className="bg-white border border-[#E8DED4] rounded-2xl p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-col lg:flex-row gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#6B4C51] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  data-testid="admin-search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t('admin.searchPlaceholder')}
+                  aria-label={t('admin.searchPlaceholder')}
+                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-sm text-[#1E1B18] placeholder:text-[#6B4C51]/70 focus:outline-none focus:border-[#8C1C30]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <select
+                  aria-label="Filter by account status"
+                  value={accountStatusFilter}
+                  onChange={(e) => setAccountStatusFilter(e.target.value as 'all' | AccountStatus)}
+                  className="min-h-[44px] px-3 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-xs sm:text-sm text-[#1E1B18]"
+                >
+                  <option value="all">Status: All</option>
+                  <option value="active">Active</option>
+                  <option value="pending_verification">Pending Verification</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="banned">Banned</option>
+                </select>
+
+                <select
+                  aria-label="Filter by verification status"
+                  value={verificationFilter}
+                  onChange={(e) => setVerificationFilter(e.target.value as 'all' | VerificationStatus)}
+                  className="min-h-[44px] px-3 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-xs sm:text-sm text-[#1E1B18]"
+                >
+                  <option value="all">Verification: All</option>
+                  <option value="pending">Pending</option>
+                  <option value="verified">Verified</option>
+                  <option value="unverified">Unverified</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+
+                <select
+                  aria-label="Filter by membership tier"
+                  value={tierFilter}
+                  onChange={(e) => setTierFilter(e.target.value as 'all' | MembershipTierId)}
+                  className="min-h-[44px] px-3 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-xs sm:text-sm text-[#1E1B18]"
+                >
+                  <option value="all">Tier: All</option>
+                  <option value="essential">Essential</option>
+                  <option value="premium">Premium</option>
+                  <option value="elite">Elite</option>
+                </select>
+
+                <select
+                  aria-label="Filter by role"
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value as 'all' | UserRole)}
+                  className="min-h-[44px] px-3 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-xs sm:text-sm text-[#1E1B18]"
+                >
+                  <option value="all">Role: All</option>
+                  <option value="member">Member</option>
+                  <option value="moderator">Moderator</option>
+                  <option value="concierge">Concierge</option>
+                  <option value="admin">Admin</option>
+                  <option value="superadmin">Superadmin</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B4C51]">
+              <span className="inline-flex items-center gap-1.5">
+                <Filter className="w-3.5 h-3.5 text-[#C5A059]" />
+                <span>
+                  Showing <strong className="text-[#1E1B18] tabular-nums">{filteredMembers.length}</strong> of{' '}
+                  <strong className="text-[#1E1B18] tabular-nums">{members.length}</strong> members
+                </span>
+              </span>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="font-medium text-[#8C1C30] hover:underline cursor-pointer"
+                >
+                  Reset all filters
+                </button>
+              )}
+            </div>
+          </section>
+
+          {loadError && (
+            <div
+              role="alert"
+              className="p-4 rounded-2xl bg-[#FDECEC] border border-[#F5B8C2] text-sm text-[#8C1C30] flex items-start gap-3"
             >
-              Clear Filters
-            </button>
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Firestore Query Notice</p>
+                <p className="text-xs mt-0.5 leading-relaxed">{loadError}</p>
+              </div>
+            </div>
           )}
-        </div>
-      ) : (
-        <section className="bg-white border border-[#E8DED4] rounded-2xl overflow-hidden">
-          {/* Desktop Table */}
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#E8DED4] bg-[#FBF9F5] text-[11px] uppercase tracking-wider text-[#6B4C51]">
-                  <th className="py-3.5 px-4 font-semibold">Member</th>
-                  <th className="py-3.5 px-3 font-semibold">Location</th>
-                  <th className="py-3.5 px-3 font-semibold">Role</th>
-                  <th className="py-3.5 px-3 font-semibold">Account</th>
-                  <th className="py-3.5 px-3 font-semibold">Verification</th>
-                  <th className="py-3.5 px-3 font-semibold">Tier</th>
-                  <th className="py-3.5 px-3 font-semibold">Updated</th>
-                  <th className="py-3.5 px-4 text-right font-semibold">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F0E2E4] text-sm">
+
+          {/* Member Directory */}
+          {loading ? (
+            <div className="bg-white border border-[#E8DED4] rounded-2xl p-8 text-center text-sm text-[#6B4C51]">
+              Loading member records from Firestore...
+            </div>
+          ) : filteredMembers.length === 0 ? (
+            <div className="bg-white border border-[#E8DED4] rounded-2xl p-10 text-center space-y-3">
+              <p className="font-editorial text-xl text-[#1E1B18]">No matching members found</p>
+              <p className="text-sm text-[#6B4C51]">
+                {hasActiveFilters
+                  ? 'Adjust your search terms or filter dropdowns to see more member dossiers.'
+                  : 'No member documents exist in /users yet.'}
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#8C1C30] text-white text-xs font-medium cursor-pointer"
+                >
+                  Clear Filters
+                </button>
+              )}
+            </div>
+          ) : (
+            <section className="bg-white border border-[#E8DED4] rounded-2xl overflow-hidden">
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E8DED4] bg-[#FBF9F5] text-[11px] uppercase tracking-wider text-[#6B4C51]">
+                      <th className="py-3.5 px-4 font-semibold">Member</th>
+                      <th className="py-3.5 px-3 font-semibold">Location</th>
+                      <th className="py-3.5 px-3 font-semibold">Role</th>
+                      <th className="py-3.5 px-3 font-semibold">Account</th>
+                      <th className="py-3.5 px-3 font-semibold">Verification</th>
+                      <th className="py-3.5 px-3 font-semibold">Tier</th>
+                      <th className="py-3.5 px-3 font-semibold">Updated</th>
+                      <th className="py-3.5 px-4 text-right font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F0E2E4] text-sm">
+                    {filteredMembers.map((member) => (
+                      <tr
+                        key={member.uid}
+                        data-testid={`admin-member-row-${member.uid}`}
+                        className="hover:bg-[#FBF9F5]/80 transition-colors"
+                      >
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3 min-w-[200px]">
+                            <div className="w-10 h-10 rounded-full overflow-hidden border border-[#C5A059]/60 bg-[#FAF4F4] shrink-0">
+                              <EditorialImage
+                                src={member.photoUrl}
+                                alt={member.name}
+                                monogram={member.name.slice(0, 2).toUpperCase()}
+                                compact
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="font-medium text-[#1E1B18] truncate">
+                                {member.name}
+                                {member.uid === currentUid && (
+                                  <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#8C1C30]">
+                                    (You)
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-xs text-[#6B4C51] truncate">{member.email || member.uid}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 text-xs text-[#6B4C51]">
+                          {member.city ? `${member.city}, ${member.country}` : member.country || '—'}
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <span className="inline-flex px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#E8DED4] text-[11px] font-medium text-[#1E1B18] capitalize">
+                            {member.role}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full border text-[11px] font-medium capitalize ${accountStatusStyle(
+                              member.accountStatus
+                            )}`}
+                          >
+                            {formatLabel(member.accountStatus)}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="space-y-1">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium capitalize ${verificationStatusStyle(
+                                member.verificationStatus
+                              )}`}
+                            >
+                              {member.isVerified && <BadgeCheck className="w-3 h-3" />}
+                              <span>{formatLabel(member.verificationStatus)}</span>
+                            </span>
+                            <p className="text-[11px] text-[#6B4C51]">
+                              {member.verifications.length} badge{member.verifications.length === 1 ? '' : 's'}
+                            </p>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full border text-[11px] font-semibold capitalize ${tierBadgeStyle(
+                              member.membershipTier
+                            )}`}
+                          >
+                            {member.membershipTier}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3 text-xs text-[#6B4C51] tabular-nums whitespace-nowrap">
+                          {formatDateTime(member.updatedAtMs || member.createdAtMs)}
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openManageMember(member)}
+                            data-testid={`admin-manage-${member.uid}`}
+                            className="min-h-[36px] px-3.5 rounded-xl bg-[#8C1C30] text-white text-xs font-medium hover:bg-[#6E1424] transition-colors cursor-pointer"
+                          >
+                            Manage
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Cards */}
+              <div className="md:hidden divide-y divide-[#F0E2E4]">
                 {filteredMembers.map((member) => (
-                  <tr
-                    key={member.uid}
-                    data-testid={`admin-member-row-${member.uid}`}
-                    className="hover:bg-[#FBF9F5]/80 transition-colors"
-                  >
-                    <td className="py-3.5 px-4">
-                      <div className="flex items-center gap-3 min-w-[200px]">
-                        <div className="w-10 h-10 rounded-full overflow-hidden border border-[#C5A059]/60 bg-[#FAF4F4] shrink-0">
+                  <div key={member.uid} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-full overflow-hidden border border-[#C5A059]/60 bg-[#FAF4F4] shrink-0">
                           <EditorialImage
                             src={member.photoUrl}
                             alt={member.name}
@@ -700,136 +1042,51 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                           />
                         </div>
                         <div className="min-w-0">
-                          <p className="font-medium text-[#1E1B18] truncate">
-                            {member.name}
-                            {member.uid === currentUid && (
-                              <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#8C1C30]">
-                                (You)
-                              </span>
-                            )}
-                          </p>
+                          <p className="font-medium text-sm text-[#1E1B18] truncate">{member.name}</p>
                           <p className="text-xs text-[#6B4C51] truncate">{member.email || member.uid}</p>
                         </div>
                       </div>
-                    </td>
-                    <td className="py-3.5 px-3 text-xs text-[#6B4C51]">
-                      {member.city ? `${member.city}, ${member.country}` : member.country || '—'}
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <span className="inline-flex px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#E8DED4] text-[11px] font-medium text-[#1E1B18] capitalize">
-                        {member.role}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => openManageMember(member)}
+                        className="min-h-[36px] px-3 rounded-xl bg-[#8C1C30] text-white text-xs font-medium shrink-0 cursor-pointer"
+                      >
+                        Manage
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
                       <span
-                        className={`inline-flex px-2.5 py-0.5 rounded-full border text-[11px] font-medium capitalize ${accountStatusStyle(
+                        className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-medium capitalize ${accountStatusStyle(
                           member.accountStatus
                         )}`}
                       >
                         {formatLabel(member.accountStatus)}
                       </span>
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <div className="space-y-1">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-medium capitalize ${verificationStatusStyle(
-                            member.verificationStatus
-                          )}`}
-                        >
-                          {member.isVerified && <BadgeCheck className="w-3 h-3" />}
-                          <span>{formatLabel(member.verificationStatus)}</span>
-                        </span>
-                        <p className="text-[11px] text-[#6B4C51]">
-                          {member.verifications.length} badge{member.verifications.length === 1 ? '' : 's'}
-                        </p>
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-3">
                       <span
-                        className={`inline-flex px-2.5 py-0.5 rounded-full border text-[11px] font-semibold capitalize ${tierBadgeStyle(
+                        className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-medium capitalize ${verificationStatusStyle(
+                          member.verificationStatus
+                        )}`}
+                      >
+                        {formatLabel(member.verificationStatus)}
+                      </span>
+                      <span
+                        className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-semibold capitalize ${tierBadgeStyle(
                           member.membershipTier
                         )}`}
                       >
                         {member.membershipTier}
                       </span>
-                    </td>
-                    <td className="py-3.5 px-3 text-xs text-[#6B4C51] tabular-nums whitespace-nowrap">
-                      {formatDateTime(member.updatedAtMs || member.createdAtMs)}
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openManageMember(member)}
-                        data-testid={`admin-manage-${member.uid}`}
-                        className="min-h-[36px] px-3.5 rounded-xl bg-[#8C1C30] text-white text-xs font-medium hover:bg-[#6E1424] transition-colors cursor-pointer"
-                      >
-                        Manage
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Mobile Cards */}
-          <div className="md:hidden divide-y divide-[#F0E2E4]">
-            {filteredMembers.map((member) => (
-              <div key={member.uid} className="p-4 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-11 h-11 rounded-full overflow-hidden border border-[#C5A059]/60 bg-[#FAF4F4] shrink-0">
-                      <EditorialImage
-                        src={member.photoUrl}
-                        alt={member.name}
-                        monogram={member.name.slice(0, 2).toUpperCase()}
-                        compact
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-medium text-sm text-[#1E1B18] truncate">{member.name}</p>
-                      <p className="text-xs text-[#6B4C51] truncate">{member.email || member.uid}</p>
+                      <span className="inline-flex px-2 py-0.5 rounded-full border border-[#E8DED4] bg-[#FBF9F5] text-[11px] text-[#1E1B18] capitalize">
+                        {member.role}
+                      </span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openManageMember(member)}
-                    className="min-h-[36px] px-3 rounded-xl bg-[#8C1C30] text-white text-xs font-medium shrink-0 cursor-pointer"
-                  >
-                    Manage
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  <span
-                    className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-medium capitalize ${accountStatusStyle(
-                      member.accountStatus
-                    )}`}
-                  >
-                    {formatLabel(member.accountStatus)}
-                  </span>
-                  <span
-                    className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-medium capitalize ${verificationStatusStyle(
-                      member.verificationStatus
-                    )}`}
-                  >
-                    {formatLabel(member.verificationStatus)}
-                  </span>
-                  <span
-                    className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-semibold capitalize ${tierBadgeStyle(
-                      member.membershipTier
-                    )}`}
-                  >
-                    {member.membershipTier}
-                  </span>
-                  <span className="inline-flex px-2 py-0.5 rounded-full border border-[#E8DED4] bg-[#FBF9F5] text-[11px] text-[#1E1B18] capitalize">
-                    {member.role}
-                  </span>
-                </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </section>
+            </section>
+          )}
+        </>
       )}
 
       {/* Member Moderation & Tier Management Modal */}
@@ -1160,6 +1417,78 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                   </button>
                 </div>
               )}
+            </form>
+
+            {/* 4. Superadmin Staff Role Assignment */}
+            <form
+              onSubmit={(e) => void handleSaveRole(e)}
+              data-testid="admin-role-section"
+              className="p-4 rounded-2xl border border-[#E8DED4] bg-white space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserCog className="w-4 h-4 text-[#8C1C30]" />
+                  <h3 className="font-editorial text-lg text-[#8C1C30]">
+                    {t('admin.role.sectionTitle')}
+                  </h3>
+                </div>
+                {staffRole !== 'superadmin' && (
+                  <span
+                    data-testid="admin-role-superadmin-badge"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F5F2EE] border border-[#E4DCD5] text-[11px] font-medium text-[#6B4C51]"
+                  >
+                    <Lock className="w-3 h-3" />
+                    <span>{t('admin.role.superadminOnly')}</span>
+                  </span>
+                )}
+              </div>
+
+              {staffRole === 'superadmin' && isSelfSelected && (
+                <div
+                  data-testid="admin-role-self-notice"
+                  className="p-3 rounded-xl bg-[#FDF6E7] border border-[#E5C55C]/60 text-xs text-[#8C6B14]"
+                >
+                  {t('admin.role.selfNotice')}
+                </div>
+              )}
+
+              {staffRole !== 'superadmin' && (
+                <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#E8DED4] text-xs text-[#6B4C51]">
+                  Role elevation and staff permission changes are restricted strictly to <strong>superadmin</strong> accounts.
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
+                <FormField id="admin-role-select" label="Platform Role">
+                  <select
+                    id="admin-role-select"
+                    data-testid="admin-role-select"
+                    disabled={!canEditMemberRole}
+                    value={roleDraft}
+                    onChange={(e) => setRoleDraft(e.target.value as UserRole)}
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-[#E8DED4] bg-[#FBF9F5] text-sm text-[#1E1B18] capitalize disabled:opacity-60"
+                  >
+                    {ASSIGNABLE_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+
+                {canEditMemberRole && (
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      data-testid="admin-role-submit"
+                      disabled={savingSection !== null || roleDraft === selectedMember.role}
+                      className="min-h-[44px] px-5 rounded-xl bg-[#8C1C30] text-white text-xs sm:text-sm font-semibold hover:bg-[#6E1424] disabled:opacity-60 cursor-pointer"
+                    >
+                      {savingSection === 'role' ? 'Updating Role...' : t('admin.role.save')}
+                    </button>
+                  </div>
+                )}
+              </div>
             </form>
           </div>
         )}

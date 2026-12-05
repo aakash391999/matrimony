@@ -6,6 +6,7 @@ import {
   Paperclip,
   Send,
   ShieldCheck,
+  Sparkles,
   Video,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -157,7 +158,7 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
                     </div>
                     <div className="flex items-center justify-between gap-2 mt-0.5">
                       <p className="text-xs text-[#6B4C51] truncate">
-                        {lastMsg?.text ?? t('chats.startPrompt')}
+                        {lastMsg?.text ?? conv.conciergeNote ?? t('chats.startPrompt')}
                       </p>
                       {conv.unreadCount > 0 && <NotificationBadge count={conv.unreadCount} />}
                     </div>
@@ -237,6 +238,29 @@ export const ChatsScreen: React.FC<ChatsScreenProps> = ({
 
                 {activeConversation.messages.map((msg) => {
                   const isMe = msg.senderId === 'me';
+                  const isConciergeIntro =
+                    msg.type === 'intro' ||
+                    (msg.senderId !== 'me' && msg.senderId !== activeProfile.id);
+
+                  if (isConciergeIntro) {
+                    return (
+                      <div
+                        key={msg.id}
+                        data-testid="concierge-intro-message"
+                        className="flex flex-col items-center my-2"
+                      >
+                        <div className="max-w-[90%] sm:max-w-[80%] px-4 py-3.5 rounded-2xl bg-[#FAF4F4] border border-[#D4AF37]/45 text-center space-y-1 shadow-xs">
+                          <p className="inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B8001F]">
+                            <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" aria-hidden="true" />
+                            <span>PARINAY Concierge Introduction</span>
+                          </p>
+                          <p className="text-sm text-[#240A0E] leading-relaxed">{msg.text}</p>
+                        </div>
+                        <span className="text-[10px] text-[#6B4C51] mt-1">{msg.timestamp}</span>
+                      </div>
+                    );
+                  }
+
                   return (
                     <div
                       key={msg.id}

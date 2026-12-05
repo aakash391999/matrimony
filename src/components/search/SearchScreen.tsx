@@ -1,8 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, RotateCcw, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
+import {
+  createEmptyMasterDataMap,
+  mergeMasterDataWithProfiles,
+} from '../../services/masterDataService';
 import type {
   InterestStatus,
+  MasterDataMap,
   Profile,
   SearchFiltersState,
   UserProfile,
@@ -22,6 +27,7 @@ type SearchSortOption = 'compatibility' | 'recent' | 'newest';
 interface SearchScreenProps {
   user: UserProfile;
   profiles: Profile[];
+  masterDataMap?: MasterDataMap;
   blockedIds: string[];
   interestMap: Record<string, InterestStatus>;
   shortlistIds: string[];
@@ -31,47 +37,28 @@ interface SearchScreenProps {
   onToggleShortlist: (profileId: string) => void;
 }
 
-const BASE_COUNTRIES = ['India', 'United Kingdom', 'Switzerland', 'France', 'United States', 'Canada', 'United Arab Emirates', 'Singapore'];
-const BASE_CITIES = ['Mumbai', 'Bengaluru', 'New Delhi', 'London', 'Zurich', 'Paris', 'New York', 'Dubai', 'Toronto', 'Singapore'];
-const BASE_RELIGIONS = ['Hindu', 'Muslim', 'Christian', 'Sikh', 'Jain', 'Intercultural'];
-const EDUCATIONS = ['All', 'MA', 'MBA', 'MArch', 'MD', 'LLM', 'MS', 'MSc', 'MTech', 'PhD', 'JD', 'DDS'];
-const PROFESSIONS = [
-  'All',
-  'Architect',
-  'Attorney',
-  'Barrister',
-  'Cardiologist',
-  'Consultant',
-  'Curator',
-  'Dentist',
-  'Director',
-  'Doctor',
-  'Economist',
-  'Engineer',
-  'Founder',
-  'Hotelier',
-  'Investor',
-  'Neurosurgeon',
-  'Partner',
-  'Pediatric Resident',
-  'Producer',
-  'Product Lead',
-  'Venture Capital',
-];
-const MARITAL_STATUSES = ['All', 'Never Married', 'Divorced', 'Widowed'];
-const BASE_MOTHER_TONGUES = ['English', 'Hindi', 'Marathi', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Bengali', 'Gujarati', 'Punjabi', 'Urdu', 'German', 'French'];
-const BASE_LIFESTYLES = [
-  'Vegetarian',
-  'Plant-Forward',
-  'Pescatarian',
-  'Omnivore',
-  'Non-smoker',
-  'Social',
-];
+function buildFilterOptions(
+  values: string[],
+  ...selectedValues: Array<string | undefined>
+): string[] {
+  const result: string[] = ['All'];
+  const seen = new Set<string>(['all']);
+  for (const val of [...values, ...selectedValues]) {
+    const clean = (val ?? '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(clean);
+    }
+  }
+  return result;
+}
 
 export const SearchScreen: React.FC<SearchScreenProps> = ({
   user,
   profiles,
+  masterDataMap,
   blockedIds,
   interestMap,
   shortlistIds,
@@ -93,25 +80,57 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
   }));
   const [sheetOpen, setSheetOpen] = useState(false);
 
+  const mergedMaster = useMemo(
+    () => mergeMasterDataWithProfiles(masterDataMap ?? createEmptyMasterDataMap(), profiles),
+    [masterDataMap, profiles]
+  );
+
   const countries = useMemo(
-    () => ['All', ...Array.from(new Set([...BASE_COUNTRIES, ...profiles.map((p) => p.country).filter(Boolean)]))],
-    [profiles]
+    () => buildFilterOptions(mergedMaster.country, filters.country, draftFilters.country),
+    [mergedMaster.country, filters.country, draftFilters.country]
   );
   const cities = useMemo(
-    () => ['All', ...Array.from(new Set([...BASE_CITIES, ...profiles.map((p) => p.city).filter(Boolean)]))],
-    [profiles]
+    () => buildFilterOptions(mergedMaster.city, filters.city, draftFilters.city),
+    [mergedMaster.city, filters.city, draftFilters.city]
   );
   const religions = useMemo(
-    () => ['All', ...BASE_RELIGIONS],
-    []
+    () => buildFilterOptions(mergedMaster.religion, filters.religion, draftFilters.religion),
+    [mergedMaster.religion, filters.religion, draftFilters.religion]
+  );
+  const educations = useMemo(
+    () => buildFilterOptions(mergedMaster.education, filters.education, draftFilters.education),
+    [mergedMaster.education, filters.education, draftFilters.education]
+  );
+  const professions = useMemo(
+    () => buildFilterOptions(mergedMaster.profession, filters.profession, draftFilters.profession),
+    [mergedMaster.profession, filters.profession, draftFilters.profession]
+  );
+  const maritalStatuses = useMemo(
+    () =>
+      buildFilterOptions(
+        mergedMaster.marital_status,
+        filters.maritalStatus,
+        draftFilters.maritalStatus
+      ),
+    [mergedMaster.marital_status, filters.maritalStatus, draftFilters.maritalStatus]
   );
   const motherTongues = useMemo(
-    () => ['All', ...Array.from(new Set([...BASE_MOTHER_TONGUES, ...profiles.map((p) => p.motherTongue).filter(Boolean)]))],
-    [profiles]
+    () =>
+      buildFilterOptions(
+        mergedMaster.mother_tongue,
+        filters.motherTongue,
+        draftFilters.motherTongue
+      ),
+    [mergedMaster.mother_tongue, filters.motherTongue, draftFilters.motherTongue]
   );
   const lifestyles = useMemo(
-    () => ['All', ...Array.from(new Set([...BASE_LIFESTYLES, ...profiles.map((p) => p.diet).filter(Boolean)]))],
-    [profiles]
+    () =>
+      buildFilterOptions(
+        [...mergedMaster.diet, ...mergedMaster.lifestyle_tag],
+        filters.lifestyle,
+        draftFilters.lifestyle
+      ),
+    [mergedMaster.diet, mergedMaster.lifestyle_tag, filters.lifestyle, draftFilters.lifestyle]
   );
 
   useEffect(() => {
@@ -349,7 +368,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
             onChange={(e) => onChange({ ...current, education: e.target.value })}
             className="w-full min-h-[44px] px-3 rounded-lg border border-[#F0E2E4] bg-white text-sm"
           >
-            {EDUCATIONS.map((item) => (
+            {educations.map((item) => (
               <option key={item} value={item}>
                 {item}
               </option>
@@ -367,7 +386,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
             onChange={(e) => onChange({ ...current, profession: e.target.value })}
             className="w-full min-h-[44px] px-3 rounded-lg border border-[#F0E2E4] bg-white text-sm"
           >
-            {PROFESSIONS.map((item) => (
+            {professions.map((item) => (
               <option key={item} value={item}>
                 {item}
               </option>
@@ -391,7 +410,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({
             onChange={(e) => onChange({ ...current, maritalStatus: e.target.value })}
             className="w-full min-h-[44px] px-3 rounded-lg border border-[#F0E2E4] bg-white text-sm"
           >
-            {MARITAL_STATUSES.map((item) => (
+            {maritalStatuses.map((item) => (
               <option key={item} value={item}>
                 {item}
               </option>

@@ -83,6 +83,13 @@
         },
         "verificationNote": { "type": "string", "maxLength": 500 },
         "validUntil": { "type": ["string", "null"], "format": "date-time" },
+        "photoModerationStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "photoModerationNote": { "type": "string", "maxLength": 500 },
+        "photoModeratedAt": { "type": "string", "format": "date-time" },
+        "photoModeratedBy": { "type": "string", "maxLength": 128 },
         "adminUpdatedAt": { "type": "string", "format": "date-time" },
         "adminUpdatedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -158,6 +165,10 @@
         "membershipTier": { "type": "string", "enum": ["essential", "premium", "elite"] },
         "photoUrl": { "type": "string", "maxLength": 500 },
         "photoProtection": { "type": "boolean" },
+        "photoModerationStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
         "verifications": {
           "type": "array",
           "maxItems": 10,
@@ -185,13 +196,69 @@
         "adminEmail": { "type": "string", "format": "email", "maxLength": 180 },
         "action": {
           "type": "string",
-          "enum": ["verify_member", "update_status", "update_tier"]
+          "enum": [
+            "verify_member",
+            "update_status",
+            "update_tier",
+            "assign_role",
+            "approve_photo",
+            "reject_photo",
+            "add_master_data",
+            "update_master_data",
+            "delete_master_data",
+            "concierge_introduce"
+          ]
         },
         "targetUid": { "type": "string", "maxLength": 128 },
         "metadata": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["adminId", "adminEmail", "action", "targetUid", "metadata", "createdAt"]
+    },
+    "MasterDataItem": {
+      "title": "MasterDataItem",
+      "description": "Strictly non-PII taxonomy item powering dynamic search filters, onboarding selects, and profile lifestyle presets.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "religion",
+            "community",
+            "city",
+            "country",
+            "mother_tongue",
+            "education",
+            "profession",
+            "lifestyle_tag",
+            "diet",
+            "marital_status"
+          ]
+        },
+        "value": { "type": "string", "maxLength": 80 },
+        "isActive": { "type": "boolean" },
+        "sortOrder": { "type": "number", "minimum": 0, "maximum": 10000 },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["type", "value", "isActive", "sortOrder", "isDeleted", "createdAt", "updatedAt", "updatedBy"]
+    },
+    "ConciergeIntroduction": {
+      "title": "ConciergeIntroduction",
+      "description": "Immutable record of an admin/concierge-facilitated mutual introduction between two active members.",
+      "type": "object",
+      "properties": {
+        "userAId": { "type": "string", "maxLength": 128 },
+        "userBId": { "type": "string", "maxLength": 128 },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 500 },
+        "adminId": { "type": "string", "maxLength": 128 },
+        "adminEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userAId", "userBId", "conversationId", "note", "adminId", "adminEmail", "createdAt"]
     }
   },
   "firestore": {
@@ -202,6 +269,14 @@
     "/publicProfiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },
       "description": "Non-PII public discovery projection for authenticated and landing preview flows."
+    },
+    "/masterData/{itemId}": {
+      "schema": { "$ref": "#/entities/MasterDataItem" },
+      "description": "Publicly readable non-PII taxonomy values managed exclusively by full admins."
+    },
+    "/conciergeIntroductions/{introId}": {
+      "schema": { "$ref": "#/entities/ConciergeIntroduction" },
+      "description": "Immutable concierge matchmaking introduction logs readable by staff and the two introduced members."
     },
     "/adminAuditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdminAuditLog" },

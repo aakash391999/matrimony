@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Box,
@@ -20,17 +20,27 @@ import {
 } from 'lucide-react';
 import {
   ASSETS,
-  DEMO_PROFILES,
   DEMO_TESTIMONIALS,
   MEMBERSHIP_PLANS,
   SUCCESS_STORIES,
 } from '../../data/mockData';
 import { useLanguage } from '../../i18n/LanguageContext';
-import type { QuickHeroSearchCriteria } from '../../types/vowelle';
+import {
+  createEmptyMasterDataMap,
+  mergeMasterDataWithProfiles,
+} from '../../services/masterDataService';
+import type {
+  MasterDataMap,
+  Profile,
+  QuickHeroSearchCriteria,
+} from '../../types/vowelle';
 import { LuxuryNavbar } from '../layout/Navigation';
 import { BrandCrest, EditorialImage, Modal, VerificationBadge } from '../ui/Primitives';
 
 interface LandingPageProps {
+  profiles?: Profile[];
+  profilesLoading?: boolean;
+  masterDataMap?: MasterDataMap;
   onOpenSignIn: () => void;
   onStartOnboarding: () => void;
   onEnterDemoApp: (targetProfileId?: string) => void;
@@ -39,6 +49,24 @@ interface LandingPageProps {
   onOpenAtelier3D: () => void;
   isSignedInWithGoogle?: boolean;
   userName?: string;
+}
+
+export function selectFeaturedProfiles(profiles: Profile[], count = 4): Profile[] {
+  if (profiles.length === 0 || count <= 0) return [];
+  const scored = profiles.map((profile, idx) => {
+    const hasPhoto = Boolean(profile.gallery[0]?.src);
+    const isHighlighted = Boolean(profile.verified || profile.isFeatured);
+    const priority = (isHighlighted ? 2 : 0) + (hasPhoto ? 1 : 0);
+    return { profile, idx, priority };
+  });
+  scored.sort((a, b) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    if (b.profile.compatibilityScore !== a.profile.compatibilityScore) {
+      return b.profile.compatibilityScore - a.profile.compatibilityScore;
+    }
+    return a.idx - b.idx;
+  });
+  return scored.slice(0, count).map((item) => item.profile);
 }
 
 const FLOATING_PETALS = [
@@ -51,6 +79,9 @@ const FLOATING_PETALS = [
 ];
 
 export const LandingPage: React.FC<LandingPageProps> = ({
+  profiles = [],
+  profilesLoading = false,
+  masterDataMap,
   onOpenSignIn,
   onStartOnboarding,
   onEnterDemoApp,
@@ -73,9 +104,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [videoMuted, setVideoMuted] = useState<boolean>(true);
   const heroVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  const featuredProfiles = DEMO_PROFILES.slice(0, 4);
-  const heroCardTop = DEMO_PROFILES[0]; // Ananya Rao
-  const heroCardBottom = DEMO_PROFILES[3]; // Rohan Mehta
+  const dynamicOptions = useMemo(
+    () => mergeMasterDataWithProfiles(masterDataMap ?? createEmptyMasterDataMap(), profiles),
+    [masterDataMap, profiles]
+  );
+
+  const featuredProfiles = useMemo(() => selectFeaturedProfiles(profiles, 4), [profiles]);
+  const heroCardTop = featuredProfiles[0] ?? null;
+  const heroCardBottom =
+    featuredProfiles.length > 1
+      ? featuredProfiles[3] ?? featuredProfiles[1] ?? null
+      : null;
 
   useEffect(() => {
     const el = heroVideoRef.current;
@@ -376,10 +415,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         className="w-full min-h-[44px] px-3 rounded-xl border border-[#EDDCDF] bg-white text-sm text-[#240A0E]"
                       >
                         <option value="All">{t('hero.allReligions')}</option>
-                        <option value="Hindu">Hindu</option>
-                        <option value="Christian">Christian</option>
-                        <option value="Catholic">Catholic</option>
-                        <option value="Intercultural">Intercultural / Open</option>
+                        {dynamicOptions.religion.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
                       </select>
                     </div>
                     <div>
@@ -396,10 +436,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         className="w-full min-h-[44px] px-3 rounded-xl border border-[#EDDCDF] bg-white text-sm text-[#240A0E]"
                       >
                         <option value="All">{t('hero.allCommunities')}</option>
-                        <option value="Cosmopolitan">Cosmopolitan</option>
-                        <option value="Modern">Modern</option>
-                        <option value="Cultural">Cultural</option>
-                        <option value="Devoted">Faith-Grounded</option>
+                        {dynamicOptions.community.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
@@ -420,11 +461,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         className="w-full min-h-[44px] px-3 rounded-xl border border-[#EDDCDF] bg-white text-sm text-[#240A0E]"
                       >
                         <option value="All">{t('hero.allCities')}</option>
-                        <option value="London">London</option>
-                        <option value="Zurich">Zurich</option>
-                        <option value="Paris">Paris</option>
-                        <option value="New York">New York</option>
-                        <option value="Milan">Milan</option>
+                        {dynamicOptions.city.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
                       </select>
                     </div>
                     <div>
@@ -441,12 +482,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         className="w-full min-h-[44px] px-3 rounded-xl border border-[#EDDCDF] bg-white text-sm text-[#240A0E]"
                       >
                         <option value="All">{t('hero.allLanguages')}</option>
-                        <option value="English">English</option>
-                        <option value="Hindi">Hindi</option>
-                        <option value="Gujarati">Gujarati</option>
-                        <option value="French">French</option>
-                        <option value="German">German</option>
-                        <option value="Italian">Italian</option>
+                        {dynamicOptions.mother_tongue.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
@@ -475,96 +515,166 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
               {/* Right Column: Two Overlapping Protected Preview Cards */}
               <div className="lg:col-span-5 relative flex flex-col sm:flex-row lg:block items-center justify-center gap-5 lg:min-h-[500px]">
-                {/* Top-Left Card: Ananya Rao */}
-                <button
-                  type="button"
-                  onClick={() => onEnterDemoApp(heroCardTop.id)}
-                  aria-label={`Inspect protected profile of ${heroCardTop.name}`}
-                  className="group text-left w-full max-w-[270px] sm:w-[250px] lg:w-[256px] lg:absolute lg:top-0 lg:left-0 bg-[#FFFDFD] p-2.5 rounded-2xl border-2 border-[#E5C55C] shadow-[0_20px_45px_rgba(32,6,8,0.34)] hover:-translate-y-1 transition-transform cursor-pointer"
-                >
-                  <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#3B0A14]">
-                    <img
-                      src={heroCardTop.gallery[0]?.src}
-                      alt={heroCardTop.name}
-                      className="w-full h-full object-cover object-top blur-[6px] scale-110 brightness-90"
-                    />
-                    <div className="absolute inset-0 bg-[#240A0E]/25 flex items-center justify-center">
-                      <span className="px-3 py-1 rounded-full bg-[#240A0E]/82 border border-[#E5C55C]/45 text-[11px] font-medium text-[#FBF0D1] inline-flex items-center gap-1.5">
-                        <Lock className="w-3 h-3 text-[#E5C55C]" />
-                        {t('hero.photoProtected')}
-                      </span>
+                {profilesLoading && profiles.length === 0 ? (
+                  <>
+                    <div
+                      aria-label="Loading featured profile"
+                      className="w-full max-w-[270px] sm:w-[250px] lg:w-[256px] lg:absolute lg:top-0 lg:left-0 bg-[#FFFDFD]/95 p-2.5 rounded-2xl border-2 border-[#E5C55C]/60 shadow-[0_20px_45px_rgba(32,6,8,0.34)] animate-pulse"
+                    >
+                      <div className="aspect-[4/3] rounded-xl bg-[#FAF4F4]" />
+                      <div className="pt-3 px-1 pb-1 space-y-2">
+                        <div className="h-4 w-2/3 rounded bg-[#F0E2E4]" />
+                        <div className="h-3 w-4/5 rounded bg-[#FAF4F4]" />
+                      </div>
                     </div>
-                    <span className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-white/95 flex items-center justify-center shadow-xs">
-                      <Heart className="w-4 h-4 fill-[#C81E32] text-[#C81E32]" />
-                    </span>
-                    <span className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full bg-[#240A0E]/85 text-[#E5C55C] text-[11px] font-semibold inline-flex items-center gap-1">
-                      <Sparkles className="w-3 h-3" />
-                      {heroCardTop.compatibilityScore}% {t('hero.match')}
-                    </span>
-                  </div>
-                  <div className="pt-2.5 px-1 pb-1">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <p className="font-editorial text-base font-semibold text-[#B8001F] truncate">
-                        {heroCardTop.name}
-                      </p>
-                      <span className="text-xs text-[#6B4C51] tabular-nums shrink-0">
-                        {heroCardTop.age} {t('hero.yrs')}
-                      </span>
+                    <div
+                      aria-hidden="true"
+                      className="w-full max-w-[270px] sm:w-[250px] lg:w-[262px] lg:absolute lg:bottom-4 lg:right-0 bg-[#FFFDFD]/95 p-2.5 rounded-2xl border-2 border-[#E5C55C]/60 shadow-[0_24px_55px_rgba(32,6,8,0.42)] animate-pulse z-10"
+                    >
+                      <div className="aspect-[4/3] rounded-xl bg-[#FAF4F4]" />
+                      <div className="pt-3 px-1 pb-1 space-y-2">
+                        <div className="h-4 w-2/3 rounded bg-[#F0E2E4]" />
+                        <div className="h-3 w-4/5 rounded bg-[#FAF4F4]" />
+                      </div>
                     </div>
-                    <p className="text-xs text-[#6B4C51] mt-0.5 flex items-center gap-1 truncate">
-                      <MapPin className="w-3 h-3 text-[#D4AF37] shrink-0" />
-                      <span className="truncate">
-                        {heroCardTop.city} · {heroCardTop.profession}
-                      </span>
+                  </>
+                ) : !heroCardTop ? (
+                  <div className="w-full max-w-[320px] lg:ml-auto lg:mt-16 bg-[#FFFDFD]/96 p-6 rounded-2xl border-2 border-[#E5C55C] shadow-[0_20px_45px_rgba(32,6,8,0.34)] text-center space-y-3">
+                    <div className="w-12 h-12 rounded-full bg-[#FAF4F4] border border-[#E5C55C]/50 flex items-center justify-center mx-auto">
+                      <ShieldCheck className="w-6 h-6 text-[#B8001F]" />
+                    </div>
+                    <h2 className="font-editorial text-xl text-[#B8001F]">
+                      Private Member Registry
+                    </h2>
+                    <p className="text-xs text-[#6B4C51] leading-relaxed">
+                      Join PARINAY to explore curated, identity-vetted profiles with protected photography by default.
                     </p>
+                    <button
+                      type="button"
+                      onClick={onStartOnboarding}
+                      className="w-full min-h-[44px] rounded-xl bg-[#B8001F] text-white text-xs font-semibold hover:bg-[#8F0018] transition-colors cursor-pointer"
+                    >
+                      {t('nav.registerNow')}
+                    </button>
                   </div>
-                </button>
+                ) : (
+                  <>
+                    {/* Top-Left Hero Card */}
+                    <button
+                      type="button"
+                      onClick={() => onEnterDemoApp(heroCardTop.id)}
+                      aria-label={`Inspect protected profile of ${heroCardTop.name}`}
+                      className="group text-left w-full max-w-[270px] sm:w-[250px] lg:w-[256px] lg:absolute lg:top-0 lg:left-0 bg-[#FFFDFD] p-2.5 rounded-2xl border-2 border-[#E5C55C] shadow-[0_20px_45px_rgba(32,6,8,0.34)] hover:-translate-y-1 transition-transform cursor-pointer"
+                    >
+                      <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#3B0A14]">
+                        {heroCardTop.gallery[0]?.src ? (
+                          <img
+                            src={heroCardTop.gallery[0].src}
+                            alt={heroCardTop.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover object-top blur-[6px] scale-110 brightness-90"
+                          />
+                        ) : (
+                          <EditorialImage
+                            alt={heroCardTop.name}
+                            monogram={heroCardTop.monogram}
+                            isPrivate
+                            className="w-full h-full"
+                          />
+                        )}
+                        <div className="absolute inset-0 bg-[#240A0E]/25 flex items-center justify-center">
+                          <span className="px-3 py-1 rounded-full bg-[#240A0E]/82 border border-[#E5C55C]/45 text-[11px] font-medium text-[#FBF0D1] inline-flex items-center gap-1.5">
+                            <Lock className="w-3 h-3 text-[#E5C55C]" />
+                            {t('hero.photoProtected')}
+                          </span>
+                        </div>
+                        <span className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-white/95 flex items-center justify-center shadow-xs">
+                          <Heart className="w-4 h-4 fill-[#C81E32] text-[#C81E32]" />
+                        </span>
+                        <span className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full bg-[#240A0E]/85 text-[#E5C55C] text-[11px] font-semibold inline-flex items-center gap-1">
+                          <Sparkles className="w-3 h-3" />
+                          {heroCardTop.compatibilityScore}% {t('hero.match')}
+                        </span>
+                      </div>
+                      <div className="pt-2.5 px-1 pb-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <p className="font-editorial text-base font-semibold text-[#B8001F] truncate">
+                            {heroCardTop.name}
+                          </p>
+                          <span className="text-xs text-[#6B4C51] tabular-nums shrink-0">
+                            {heroCardTop.age} {t('hero.yrs')}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#6B4C51] mt-0.5 flex items-center gap-1 truncate">
+                          <MapPin className="w-3 h-3 text-[#D4AF37] shrink-0" />
+                          <span className="truncate">
+                            {heroCardTop.city} · {heroCardTop.profession}
+                          </span>
+                        </p>
+                      </div>
+                    </button>
 
-                {/* Bottom-Right Overlapping Card: Rohan Mehta */}
-                <button
-                  type="button"
-                  onClick={() => onEnterDemoApp(heroCardBottom.id)}
-                  aria-label={`Inspect protected profile of ${heroCardBottom.name}`}
-                  className="group text-left w-full max-w-[270px] sm:w-[250px] lg:w-[262px] lg:absolute lg:bottom-4 lg:right-0 bg-[#FFFDFD] p-2.5 rounded-2xl border-2 border-[#E5C55C] shadow-[0_24px_55px_rgba(32,6,8,0.42)] hover:-translate-y-1 transition-transform cursor-pointer z-10"
-                >
-                  <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#28080E]">
-                    <img
-                      src={heroCardBottom.gallery[0]?.src}
-                      alt={heroCardBottom.name}
-                      className="w-full h-full object-cover object-top blur-[6px] scale-110 brightness-85"
-                    />
-                    <div className="absolute inset-0 bg-[#240A0E]/30 flex items-center justify-center">
-                      <span className="px-3 py-1 rounded-full bg-[#240A0E]/82 border border-[#E5C55C]/45 text-[11px] font-medium text-[#FBF0D1] inline-flex items-center gap-1.5">
-                        <Lock className="w-3 h-3 text-[#E5C55C]" />
-                        {t('hero.photoProtected')}
-                      </span>
-                    </div>
-                    <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-white/95 text-[#177245] text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs">
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      {t('hero.verified')}
-                    </span>
-                    <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-[#240A0E]/85 text-[#E5C55C] text-[11px] font-semibold inline-flex items-center gap-1">
-                      <Sparkles className="w-3 h-3" />
-                      {heroCardBottom.compatibilityScore}% {t('hero.match')}
-                    </span>
-                  </div>
-                  <div className="pt-2.5 px-1 pb-1">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <p className="font-editorial text-base font-semibold text-[#B8001F] truncate">
-                        {heroCardBottom.name}
-                      </p>
-                      <span className="text-xs text-[#6B4C51] tabular-nums shrink-0">
-                        {heroCardBottom.age} {t('hero.yrs')}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#6B4C51] mt-0.5 flex items-center gap-1 truncate">
-                      <MapPin className="w-3 h-3 text-[#D4AF37] shrink-0" />
-                      <span className="truncate">
-                        {heroCardBottom.city} · {heroCardBottom.profession}
-                      </span>
-                    </p>
-                  </div>
-                </button>
+                    {/* Bottom-Right Overlapping Hero Card */}
+                    {heroCardBottom && (
+                      <button
+                        type="button"
+                        onClick={() => onEnterDemoApp(heroCardBottom.id)}
+                        aria-label={`Inspect protected profile of ${heroCardBottom.name}`}
+                        className="group text-left w-full max-w-[270px] sm:w-[250px] lg:w-[262px] lg:absolute lg:bottom-4 lg:right-0 bg-[#FFFDFD] p-2.5 rounded-2xl border-2 border-[#E5C55C] shadow-[0_24px_55px_rgba(32,6,8,0.42)] hover:-translate-y-1 transition-transform cursor-pointer z-10"
+                      >
+                        <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#28080E]">
+                          {heroCardBottom.gallery[0]?.src ? (
+                            <img
+                              src={heroCardBottom.gallery[0].src}
+                              alt={heroCardBottom.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover object-top blur-[6px] scale-110 brightness-85"
+                            />
+                          ) : (
+                            <EditorialImage
+                              alt={heroCardBottom.name}
+                              monogram={heroCardBottom.monogram}
+                              isPrivate
+                              className="w-full h-full"
+                            />
+                          )}
+                          <div className="absolute inset-0 bg-[#240A0E]/30 flex items-center justify-center">
+                            <span className="px-3 py-1 rounded-full bg-[#240A0E]/82 border border-[#E5C55C]/45 text-[11px] font-medium text-[#FBF0D1] inline-flex items-center gap-1.5">
+                              <Lock className="w-3 h-3 text-[#E5C55C]" />
+                              {t('hero.photoProtected')}
+                            </span>
+                          </div>
+                          {heroCardBottom.verified === true && (
+                            <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-white/95 text-[#177245] text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs">
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              {t('hero.verified')}
+                            </span>
+                          )}
+                          <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-[#240A0E]/85 text-[#E5C55C] text-[11px] font-semibold inline-flex items-center gap-1">
+                            <Sparkles className="w-3 h-3" />
+                            {heroCardBottom.compatibilityScore}% {t('hero.match')}
+                          </span>
+                        </div>
+                        <div className="pt-2.5 px-1 pb-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <p className="font-editorial text-base font-semibold text-[#B8001F] truncate">
+                              {heroCardBottom.name}
+                            </p>
+                            <span className="text-xs text-[#6B4C51] tabular-nums shrink-0">
+                              {heroCardBottom.age} {t('hero.yrs')}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#6B4C51] mt-0.5 flex items-center gap-1 truncate">
+                            <MapPin className="w-3 h-3 text-[#D4AF37] shrink-0" />
+                            <span className="truncate">
+                              {heroCardBottom.city} · {heroCardBottom.profession}
+                            </span>
+                          </p>
+                        </div>
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -660,55 +770,100 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {featuredProfiles.map((profile) => (
-              <article
-                key={profile.id}
-                className="bg-white border border-[#F0E2E4] rounded-2xl overflow-hidden flex flex-col hover:border-[#D4AF37] transition-colors shadow-xs"
-              >
+          {profilesLoading && profiles.length === 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6" data-testid="featured-profiles-loading">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className="bg-white border border-[#F0E2E4] rounded-2xl overflow-hidden flex flex-col animate-pulse"
+                >
+                  <div className="aspect-[3/4] w-full bg-[#FAF4F4]" />
+                  <div className="p-4 space-y-2.5">
+                    <div className="h-3.5 w-1/2 rounded bg-[#F0E2E4]" />
+                    <div className="h-3 w-3/4 rounded bg-[#FAF4F4]" />
+                    <div className="h-10 w-full rounded-xl bg-[#FAF4F4]" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : featuredProfiles.length === 0 ? (
+            <div
+              data-testid="featured-profiles-empty"
+              className="bg-white border border-[#F0E2E4] rounded-2xl p-8 sm:p-10 text-center space-y-3"
+            >
+              <p className="font-editorial text-2xl text-[#B8001F]">
+                Curated Member Dossiers
+              </p>
+              <p className="text-sm text-[#6B4C51] max-w-md mx-auto">
+                No public member profiles are available right now. Register or sign in to create your private PARINAY profile.
+              </p>
+              <div className="pt-1">
                 <button
                   type="button"
-                  onClick={() => onEnterDemoApp(profile.id)}
-                  aria-label={`Preview profile of ${profile.name}`}
-                  className="relative aspect-[3/4] w-full bg-[#FAF4F4] overflow-hidden text-left group cursor-pointer"
+                  onClick={onStartOnboarding}
+                  className="min-h-[44px] px-6 rounded-xl bg-[#B8001F] text-white text-sm font-semibold hover:bg-[#8F0018] transition-colors cursor-pointer"
                 >
-                  <EditorialImage
-                    src={profile.gallery[0]?.src}
-                    alt={profile.name}
-                    monogram={profile.monogram}
-                    className="group-hover:scale-[1.02] transition-transform duration-300"
-                  />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#240A0E]/82 via-[#240A0E]/25 to-transparent p-4 text-white">
-                    <p className="text-xs text-[#FAF4F4]">
-                      {profile.city}, {profile.country}
-                    </p>
-                    <h3 className="font-editorial text-xl mt-0.5">
-                      {profile.name}, <span className="tabular-nums">{profile.age}</span>
-                    </h3>
-                  </div>
+                  {t('nav.registerNow')}
                 </button>
-                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <VerificationBadge compact />
-                      <span className="text-[#6B4C51] tabular-nums font-medium">
-                        {profile.compatibilityScore}% Match
-                      </span>
-                    </div>
-                    <p className="text-xs font-medium text-[#240A0E]">{profile.profession}</p>
-                    <p className="text-xs text-[#6B4C51]">{profile.education}</p>
-                  </div>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              {featuredProfiles.map((profile) => (
+                <article
+                  key={profile.id}
+                  className="bg-white border border-[#F0E2E4] rounded-2xl overflow-hidden flex flex-col hover:border-[#D4AF37] transition-colors shadow-xs"
+                >
                   <button
                     type="button"
                     onClick={() => onEnterDemoApp(profile.id)}
-                    className="w-full min-h-[44px] rounded-xl border border-[#F0E2E4] bg-[#FFFDFD] text-xs font-semibold text-[#B8001F] hover:bg-[#FAF4F4] transition-colors cursor-pointer"
+                    aria-label={`Preview profile of ${profile.name}`}
+                    className="relative aspect-[3/4] w-full bg-[#FAF4F4] overflow-hidden text-left group cursor-pointer"
                   >
-                    {t('featured.inspect')}
+                    <EditorialImage
+                      src={profile.gallery[0]?.src}
+                      alt={profile.name}
+                      monogram={profile.monogram}
+                      className="group-hover:scale-[1.02] transition-transform duration-300"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#240A0E]/82 via-[#240A0E]/25 to-transparent p-4 text-white">
+                      <p className="text-xs text-[#FAF4F4]">
+                        {profile.city}, {profile.country}
+                      </p>
+                      <h3 className="font-editorial text-xl mt-0.5">
+                        {profile.name}, <span className="tabular-nums">{profile.age}</span>
+                      </h3>
+                    </div>
                   </button>
-                </div>
-              </article>
-            ))}
-          </div>
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        {profile.verified === true ? (
+                          <VerificationBadge compact />
+                        ) : (
+                          <span className="text-[11px] text-[#6B4C51] truncate">
+                            {profile.religionOrHeritage}
+                          </span>
+                        )}
+                        <span className="text-[#6B4C51] tabular-nums font-medium shrink-0">
+                          {profile.compatibilityScore}% Match
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium text-[#240A0E] truncate">{profile.profession}</p>
+                      <p className="text-xs text-[#6B4C51] truncate">{profile.education}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onEnterDemoApp(profile.id)}
+                      className="w-full min-h-[44px] rounded-xl border border-[#F0E2E4] bg-[#FFFDFD] text-xs font-semibold text-[#B8001F] hover:bg-[#FAF4F4] transition-colors cursor-pointer"
+                    >
+                      {t('featured.inspect')}
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Why Choose PARINAY */}

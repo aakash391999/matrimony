@@ -13,13 +13,40 @@ import {
   updateAdminMemberStatus,
   userProfileToPublicDoc,
 } from '../src/firebase';
+import {
+  updateAdminMemberRole,
+} from '../src/services/adminService';
+import { createEmptyMasterDataMap } from '../src/services/masterDataService';
 import { AdminPanelScreen } from '../src/components/admin/AdminPanelScreen';
+import { AdminAnalyticsTab } from '../src/components/admin/AdminAnalyticsTab';
+import { AdminAuditLogsTab } from '../src/components/admin/AdminAuditLogsTab';
+import { AdminConciergeTab } from '../src/components/admin/AdminConciergeTab';
+import { AdminMasterDataTab } from '../src/components/admin/AdminMasterDataTab';
+import { AdminPhotoModerationTab } from '../src/components/admin/AdminPhotoModerationTab';
+import { ChatsScreen } from '../src/components/chats/ChatsScreen';
+import { LandingPage } from '../src/components/landing/LandingPage';
 import { AuthenticatedTopBar, DesktopSidebar } from '../src/components/layout/Navigation';
+import { OnboardingFlow } from '../src/components/onboarding/OnboardingFlow';
 import { MyProfileScreen } from '../src/components/profile/MyProfileScreen';
 import { ProfileDetailScreen } from '../src/components/profile/ProfileDetailScreen';
-import { INITIAL_USER_PROFILE } from '../src/data/mockData';
+import { SearchScreen } from '../src/components/search/SearchScreen';
+import * as mockData from '../src/data/mockData';
+import { INITIAL_ONBOARDING_DRAFT, INITIAL_USER_PROFILE } from '../src/data/mockData';
 import { LanguageProvider } from '../src/i18n/LanguageContext';
-import type { AdminMemberRecord, InterestStatus, Profile, UserProfile } from '../src/types/vowelle';
+import type {
+  AdminAnalyticsSnapshot,
+  AdminAuditLogRecord,
+  AdminMemberRecord,
+  AdminTab,
+  AppNotification,
+  ChatConversation,
+  ConciergeIntroductionRecord,
+  InterestStatus,
+  MasterDataItem,
+  MasterDataMap,
+  Profile,
+  UserProfile,
+} from '../src/types/vowelle';
 import { buildHashPath, parseLocationToRoute } from '../src/utils/matchmaking';
 
 function makeMockFirebaseUser(
@@ -703,6 +730,703 @@ describe('Admin Panel & Cross-Stack Alignment Acceptance Tests', () => {
         'Expected protected photo <img> to unlock when interestStatus=mutual'
       );
       assert.equal(unlockedHtml.includes('lucide-lock'), false);
+    });
+  });
+
+  describe('6. R1 Dynamic Frontend Acceptance Tests (SSR & Mock Cleanup)', () => {
+    const makeSampleProfile = (overrides: Partial<Profile> & Pick<Profile, 'id' | 'name'>): Profile => ({
+      age: 29,
+      heightCm: 170,
+      city: 'Mumbai',
+      country: 'India',
+      profession: 'Principal Architect',
+      company: 'Studio Vowelle',
+      education: 'MArch',
+      institution: 'IIT Bombay',
+      maritalStatus: 'Never Married',
+      motherTongue: 'Hindi',
+      languages: ['English', 'Hindi'],
+      religionOrHeritage: 'Hindu · Iyer',
+      diet: 'Vegetarian',
+      smoking: 'Non-smoker',
+      drinking: 'Social',
+      verified: true,
+      verificationLevel: 'Identity Verified',
+      recentlyActive: true,
+      lastActiveLabel: 'Active recently',
+      isNew: true,
+      isFeatured: true,
+      compatibilityScore: 93,
+      shortBio: 'Thoughtful member bio.',
+      aboutFull: 'Full bio text.',
+      managedBy: 'Myself',
+      familyDetails: {
+        structure: 'Close-knit family',
+        fatherOccupation: 'Doctor',
+        motherOccupation: 'Educator',
+        siblings: '1 sibling',
+        familyValues: 'Warm',
+        familyOrigin: 'Mumbai',
+      },
+      lifestyleInterests: ['Architecture', 'Classical Music'],
+      futureGoals: 'Warm international home.',
+      partnerPreferences: {
+        ageRange: '27–35',
+        locationPreference: 'Global',
+        educationPreference: 'Postgraduate',
+        values: 'Kindness',
+      },
+      whyMatches: ['Shared values'],
+      sharedInterests: ['Architecture'],
+      compatibilityBreakdown: [],
+      conversationSuggestions: [],
+      gallery: [
+        {
+          id: `${overrides.id}-1`,
+          src: 'https://example.com/portrait.jpg',
+          caption: overrides.name,
+          location: 'Mumbai',
+        },
+      ],
+      monogram: overrides.name.slice(0, 2).toUpperCase(),
+      ...overrides,
+    });
+
+    const sampleMasterMap: MasterDataMap = {
+      ...createEmptyMasterDataMap(),
+      religion: ['Hindu', 'Jain', 'Zoroastrian-Custom'],
+      community: ['Iyer', 'Atelier-Community'],
+      city: ['Mumbai', 'Udaipur-Custom'],
+      country: ['India', 'Switzerland', 'Monaco-Custom'],
+      mother_tongue: ['Hindi', 'Tamil', 'Konkani-Custom'],
+      education: ['MArch', 'MDes-Custom'],
+      profession: ['Principal Architect', 'Botanist-Custom'],
+      lifestyle_tag: ['Architecture', 'Equestrian-Custom'],
+      diet: ['Vegetarian', 'Ayurvedic-Custom'],
+      marital_status: ['Never Married', 'Divorced'],
+    };
+
+    it('removes DEMO_PROFILES and INITIAL_NOTIFICATIONS exports from src/data/mockData.ts', () => {
+      assert.equal('DEMO_PROFILES' in mockData, false);
+      assert.equal('INITIAL_NOTIFICATIONS' in mockData, false);
+    });
+
+    it('renders LandingPage dynamically from /publicProfiles & /masterData and handles empty/loading states cleanly', () => {
+      const verifiedProfile = makeSampleProfile({
+        id: 'live-verified-1',
+        name: 'Ananya Live',
+        verified: true,
+        isFeatured: true,
+        compatibilityScore: 95,
+      });
+      const unverifiedProfile = makeSampleProfile({
+        id: 'live-unverified-2',
+        name: 'Rohan Unverified',
+        verified: false,
+        isFeatured: false,
+        compatibilityScore: 81,
+        religionOrHeritage: 'Jain · Shwetambar',
+      });
+
+      const populatedHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(LandingPage, {
+            profiles: [verifiedProfile, unverifiedProfile],
+            profilesLoading: false,
+            masterDataMap: sampleMasterMap,
+            onOpenSignIn: () => {},
+            onStartOnboarding: () => {},
+            onEnterDemoApp: () => {},
+            onHeroQuickSearch: () => {},
+            onOpenMembershipInApp: () => {},
+            onOpenAtelier3D: () => {},
+          })
+        )
+      );
+
+      assert.ok(populatedHtml.includes('Ananya Live'));
+      assert.ok(populatedHtml.includes('Rohan Unverified'));
+      // Quick-search dropdowns include /masterData values
+      assert.ok(populatedHtml.includes('Zoroastrian-Custom'));
+      assert.ok(populatedHtml.includes('Atelier-Community'));
+      assert.ok(populatedHtml.includes('Udaipur-Custom'));
+      assert.ok(populatedHtml.includes('Konkani-Custom'));
+      // VerificationBadge ("Verified") renders in Featured section strictly for verified: true profile,
+      // while verified: false profile renders religionOrHeritage ("Jain · Shwetambar") instead
+      const discoverSection = populatedHtml.slice(
+        populatedHtml.indexOf('id="discover-preview"')
+      );
+      const badgeMatches =
+        discoverSection.match(
+          /text-\[#B8001F\] whitespace-nowrap shrink-0"><svg[^>]*>[\s\S]*?<\/svg><span>Verified<\/span>/g
+        ) ?? [];
+      assert.equal(badgeMatches.length, 1);
+      assert.ok(discoverSection.includes('Jain · Shwetambar'));
+      assert.equal(discoverSection.includes('Hindu · Iyer'), false);
+
+      // Empty state (0 profiles, not loading)
+      const emptyHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(LandingPage, {
+            profiles: [],
+            profilesLoading: false,
+            masterDataMap: sampleMasterMap,
+            onOpenSignIn: () => {},
+            onStartOnboarding: () => {},
+            onEnterDemoApp: () => {},
+            onHeroQuickSearch: () => {},
+            onOpenMembershipInApp: () => {},
+            onOpenAtelier3D: () => {},
+          })
+        )
+      );
+      assert.ok(emptyHtml.includes('data-testid="featured-profiles-empty"'));
+      assert.equal(emptyHtml.includes('data-testid="featured-profiles-loading"'), false);
+
+      // Loading state
+      const loadingHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(LandingPage, {
+            profiles: [],
+            profilesLoading: true,
+            masterDataMap: sampleMasterMap,
+            onOpenSignIn: () => {},
+            onStartOnboarding: () => {},
+            onEnterDemoApp: () => {},
+            onHeroQuickSearch: () => {},
+            onOpenMembershipInApp: () => {},
+            onOpenAtelier3D: () => {},
+          })
+        )
+      );
+      assert.ok(loadingHtml.includes('data-testid="featured-profiles-loading"'));
+    });
+
+    it('renders SearchScreen filter dropdowns dynamically from masterDataMap and live profiles', () => {
+      const profileWithExtraTag = makeSampleProfile({
+        id: 'search-p1',
+        name: 'Kavya Search',
+        city: 'Kochi-Profile',
+        lifestyleInterests: ['Architecture', 'Sitar-Profile'],
+      });
+
+      const searchHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(SearchScreen, {
+            user: INITIAL_USER_PROFILE,
+            profiles: [profileWithExtraTag],
+            masterDataMap: sampleMasterMap,
+            blockedIds: [],
+            interestMap: {},
+            shortlistIds: [],
+            onOpenProfile: () => {},
+            onToggleInterest: () => {},
+            onToggleShortlist: () => {},
+          })
+        )
+      );
+
+      for (const expected of [
+        'Zoroastrian-Custom',
+        'Monaco-Custom',
+        'Udaipur-Custom',
+        'Kochi-Profile',
+        'MDes-Custom',
+        'Botanist-Custom',
+        'Konkani-Custom',
+        'Ayurvedic-Custom',
+        'Equestrian-Custom',
+        'Sitar-Profile',
+      ]) {
+        assert.ok(
+          searchHtml.includes(expected),
+          `Expected SearchScreen to include dynamic option "${expected}"`
+        );
+      }
+      assert.ok(searchHtml.includes('Kavya Search'));
+    });
+
+    it('renders OnboardingFlow basics fields (#quick-tongue, #quick-religion, #quick-city, #quick-country) from masterDataMap', () => {
+      const onboardingHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(OnboardingFlow, {
+            initialDraft: INITIAL_ONBOARDING_DRAFT,
+            masterDataMap: sampleMasterMap,
+            isSignedInWithGoogle: true,
+            googleEmail: 'newmember@parinay.example',
+            googleDisplayName: 'Priya Sharma',
+            onExitToLanding: () => {},
+            onGoogleSignIn: async () => false,
+            onEmailSignUp: async () => {},
+            onCompleteSimpleOnboarding: () => {},
+            onSkipToDiscover: () => {},
+          })
+        )
+      );
+
+      assert.ok(onboardingHtml.includes('id="quick-tongue"'));
+      assert.ok(onboardingHtml.includes('id="quick-religion"'));
+      assert.ok(onboardingHtml.includes('id="quick-city"'));
+      assert.ok(onboardingHtml.includes('id="quick-country"'));
+      assert.ok(onboardingHtml.includes('Konkani-Custom'));
+      assert.ok(onboardingHtml.includes('Zoroastrian-Custom'));
+      assert.ok(onboardingHtml.includes('Udaipur-Custom'));
+      assert.ok(onboardingHtml.includes('Monaco-Custom'));
+    });
+
+    it('renders MyProfileScreen dynamic lifestyle tags and photoModerationStatus/photoModerationNote states', () => {
+      const rejectedUser = makeSampleUserProfile({
+        lifestyle: ['Equestrian-Custom', 'Ceramics'],
+        photoModerationStatus: 'rejected',
+        photoModerationNote: 'Please upload a solo portrait without sunglasses.',
+      });
+
+      const rejectedHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(MyProfileScreen, {
+            user: rejectedUser,
+            profiles: [],
+            masterDataMap: sampleMasterMap,
+            isSignedInWithGoogle: true,
+            canAccessAdmin: false,
+            staffRole: 'member',
+            onUpdateUser: () => {},
+            onUnblockProfile: () => {},
+            onOpenSubView: () => {},
+            onLogout: () => {},
+          })
+        )
+      );
+
+      assert.ok(rejectedHtml.includes('Equestrian-Custom'));
+      assert.ok(rejectedHtml.includes('data-testid="photo-moderation-badge"'));
+      assert.ok(rejectedHtml.includes('Photo Rejected'));
+      assert.ok(rejectedHtml.includes('data-testid="photo-moderation-note"'));
+      assert.ok(rejectedHtml.includes('Please upload a solo portrait without sunglasses.'));
+
+      const pendingHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(MyProfileScreen, {
+            user: makeSampleUserProfile({ photoModerationStatus: 'pending' }),
+            profiles: [],
+            masterDataMap: sampleMasterMap,
+            onUpdateUser: () => {},
+            onUnblockProfile: () => {},
+            onOpenSubView: () => {},
+            onLogout: () => {},
+          })
+        )
+      );
+      assert.ok(pendingHtml.includes('Pending Review'));
+      assert.equal(pendingHtml.includes('data-testid="photo-moderation-note"'), false);
+    });
+
+    it('renders AuthenticatedTopBar notification counts cleanly and renders concierge intro messages in ChatsScreen', () => {
+      const emptyBarHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AuthenticatedTopBar, {
+            user: INITIAL_USER_PROFILE,
+            canAccessAdmin: false,
+            notifications: [],
+            onMarkAllRead: () => {},
+            onSelectNotification: () => {},
+            onOpenProfile: () => {},
+            onGoLanding: () => {},
+          })
+        )
+      );
+      assert.ok(emptyBarHtml.includes('aria-label="Notifications (0)"'));
+
+      const liveNotifications: AppNotification[] = [
+        {
+          id: 'n1',
+          title: 'Concierge Introduction',
+          body: 'Concierge introduced you.',
+          timestamp: 'Just now',
+          read: false,
+          targetTab: 'chats',
+          category: 'concierge',
+        },
+        {
+          id: 'n2',
+          title: 'New Interest Received',
+          body: 'Ananya expressed interest.',
+          timestamp: '5m ago',
+          read: false,
+          targetTab: 'matches',
+          category: 'interest',
+        },
+      ];
+
+      const populatedBarHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AuthenticatedTopBar, {
+            user: INITIAL_USER_PROFILE,
+            canAccessAdmin: false,
+            notifications: liveNotifications,
+            onMarkAllRead: () => {},
+            onSelectNotification: () => {},
+            onOpenProfile: () => {},
+            onGoLanding: () => {},
+          })
+        )
+      );
+      assert.ok(populatedBarHtml.includes('aria-label="Notifications (2)"'));
+      assert.ok(populatedBarHtml.includes('>2<'));
+
+      const partner = makeSampleProfile({ id: 'partner-1', name: 'Meera Iyer' });
+      const conversations: ChatConversation[] = [
+        {
+          id: 'me__partner-1',
+          profileId: 'partner-1',
+          unreadCount: 1,
+          isOnline: true,
+          messages: [
+            {
+              id: 'intro_msg_1',
+              senderId: 'admin_1',
+              text: 'PARINAY Concierge Introduction: Shared love of classical music.',
+              timestamp: '10:00 AM',
+              type: 'intro',
+            },
+          ],
+        },
+      ];
+
+      const chatsHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(ChatsScreen, {
+            conversations,
+            profiles: [partner],
+            selectedProfileId: 'partner-1',
+            onSelectConversation: () => {},
+            onSendMessage: () => {},
+            onOpenProfile: () => {},
+            onGoMatches: () => {},
+          })
+        )
+      );
+      assert.ok(chatsHtml.includes('data-testid="concierge-intro-message"'));
+      assert.ok(chatsHtml.includes('PARINAY Concierge Introduction'));
+      assert.ok(chatsHtml.includes('Shared love of classical music.'));
+    });
+  });
+
+  describe('7. R2 Admin Panel 6-Tab Console, Role RBAC & Tab Controls (SSR & Guards)', () => {
+    const sampleMembers: AdminMemberRecord[] = [
+      makeSampleAdminMember({
+        uid: 'member-a',
+        name: 'Aarav Member',
+        email: 'aarav@parinay.example',
+        membershipTier: 'premium',
+        photoModerationStatus: 'pending',
+        photoUrl: 'https://example.com/aarav.jpg',
+      }),
+      makeSampleAdminMember({
+        uid: 'member-b',
+        name: 'Diya Member',
+        email: 'diya@parinay.example',
+        membershipTier: 'elite',
+        photoModerationStatus: 'approved',
+        photoUrl: 'https://example.com/diya.jpg',
+      }),
+    ];
+
+    const sampleMasterItems: MasterDataItem[] = [
+      {
+        id: 'md_city_udaipur',
+        type: 'city',
+        value: 'Udaipur',
+        isActive: true,
+        sortOrder: 10,
+        isDeleted: false,
+        createdAtMs: 1_700_000_000_000,
+        updatedAtMs: 1_700_000_000_000,
+      },
+    ];
+
+    const sampleIntros: ConciergeIntroductionRecord[] = [
+      {
+        id: 'intro_1',
+        userAId: 'member-a',
+        userBId: 'member-b',
+        conversationId: 'member-a__member-b',
+        note: 'Curated introduction for shared architectural interests.',
+        adminId: 'admin-1',
+        adminEmail: 'admin@parinay.example',
+        createdAtMs: 1_700_000_500_000,
+      },
+    ];
+
+    const sampleLogs: AdminAuditLogRecord[] = [
+      {
+        id: 'log_1',
+        adminId: 'admin-1',
+        adminEmail: 'admin@parinay.example',
+        action: 'concierge_introduce',
+        targetUid: 'member-a__member-b',
+        metadata: { userAId: 'member-a', userBId: 'member-b' },
+        createdAtMs: 1_700_000_500_000,
+      },
+    ];
+
+    const sampleAnalytics: AdminAnalyticsSnapshot = {
+      totalMembers: 2,
+      activeMembers: 2,
+      pendingVerification: 0,
+      verifiedMembers: 2,
+      suspendedOrBanned: 0,
+      pendingPhotoModeration: 1,
+      rejectedPhotos: 0,
+      tierDistribution: { essential: 0, premium: 1, elite: 1 },
+      totalInterests: 4,
+      mutualInterests: 2,
+      mutualMatchRatePct: 50,
+      conciergeIntroductions: 1,
+      totalConversations: 2,
+      activeConversations24h: 1,
+    };
+
+    it('renders AdminPanelScreen across all 6 tabs via initialTab with accurate active tab markers', () => {
+      const tabExpectations: Array<{ tab: AdminTab; testId: string }> = [
+        { tab: 'members', testId: 'data-testid="admin-search-input"' },
+        { tab: 'analytics', testId: 'data-testid="admin-analytics-tab"' },
+        { tab: 'photos', testId: 'data-testid="admin-photos-tab"' },
+        { tab: 'master_data', testId: 'data-testid="admin-master-data-tab"' },
+        { tab: 'concierge', testId: 'data-testid="admin-concierge-tab"' },
+        { tab: 'audit_logs', testId: 'data-testid="admin-audit-logs-tab"' },
+      ];
+
+      for (const { tab, testId } of tabExpectations) {
+        const html = renderToStaticMarkup(
+          React.createElement(
+            LanguageProvider,
+            null,
+            React.createElement(AdminPanelScreen, {
+              currentUid: 'super-1',
+              currentEmail: 'super@parinay.example',
+              staffRole: 'superadmin',
+              canAccessAdmin: true,
+              isFullAdmin: true,
+              initialTab: tab,
+              onBack: () => {},
+              onToast: () => {},
+            })
+          )
+        );
+        assert.ok(html.includes('data-testid="admin-panel-screen"'));
+        assert.ok(
+          html.includes(testId),
+          `Expected initialTab="${tab}" to render ${testId}`
+        );
+        for (const t of tabExpectations) {
+          assert.ok(html.includes(`data-testid="admin-tab-${t.tab}"`));
+        }
+      }
+    });
+
+    it('gates Master Data and Concierge controls to full admins while giving moderators read-only notices', () => {
+      // Moderator in AdminPanelScreen (initialTab=master_data and initialTab=concierge)
+      const modMasterHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AdminPanelScreen, {
+            currentUid: 'mod-1',
+            currentEmail: 'mod@parinay.example',
+            staffRole: 'moderator',
+            canAccessAdmin: true,
+            isFullAdmin: false,
+            initialTab: 'master_data',
+            onBack: () => {},
+            onToast: () => {},
+          })
+        )
+      );
+      assert.ok(modMasterHtml.includes('data-testid="admin-master-readonly-notice"'));
+      assert.equal(modMasterHtml.includes('data-testid="admin-master-seed-btn"'), false);
+      assert.equal(modMasterHtml.includes('data-testid="admin-master-add-form"'), false);
+
+      const modConciergeHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AdminPanelScreen, {
+            currentUid: 'mod-1',
+            currentEmail: 'mod@parinay.example',
+            staffRole: 'moderator',
+            canAccessAdmin: true,
+            isFullAdmin: false,
+            initialTab: 'concierge',
+            onBack: () => {},
+            onToast: () => {},
+          })
+        )
+      );
+      assert.ok(modConciergeHtml.includes('data-testid="admin-concierge-readonly-notice"'));
+      assert.equal(modConciergeHtml.includes('data-testid="admin-concierge-submit"'), false);
+
+      // Admin in AdminPanelScreen sees full CRUD / Seed / Introduce controls
+      const adminMasterHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AdminPanelScreen, {
+            currentUid: 'admin-1',
+            currentEmail: 'admin@parinay.example',
+            staffRole: 'admin',
+            canAccessAdmin: true,
+            isFullAdmin: true,
+            initialTab: 'master_data',
+            onBack: () => {},
+            onToast: () => {},
+          })
+        )
+      );
+      assert.equal(adminMasterHtml.includes('data-testid="admin-master-readonly-notice"'), false);
+      assert.ok(adminMasterHtml.includes('data-testid="admin-master-seed-btn"'));
+      assert.ok(adminMasterHtml.includes('data-testid="admin-master-add-form"'));
+
+      const adminConciergeHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AdminPanelScreen, {
+            currentUid: 'admin-1',
+            currentEmail: 'admin@parinay.example',
+            staffRole: 'admin',
+            canAccessAdmin: true,
+            isFullAdmin: true,
+            initialTab: 'concierge',
+            onBack: () => {},
+            onToast: () => {},
+          })
+        )
+      );
+      assert.equal(adminConciergeHtml.includes('data-testid="admin-concierge-readonly-notice"'), false);
+      assert.ok(adminConciergeHtml.includes('data-testid="admin-concierge-member-a"'));
+      assert.ok(adminConciergeHtml.includes('data-testid="admin-concierge-member-b"'));
+      assert.ok(adminConciergeHtml.includes('data-testid="admin-concierge-submit"'));
+    });
+
+    it('renders all 5 dedicated admin tab components with populated operational data', () => {
+      const analyticsHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AdminAnalyticsTab, {
+            members: sampleMembers,
+            analytics: sampleAnalytics,
+            loading: false,
+            error: null,
+            onRefresh: () => {},
+          })
+        )
+      );
+      assert.ok(analyticsHtml.includes('data-testid="admin-analytics-tab"'));
+      assert.ok(analyticsHtml.includes('data-testid="admin-metric-mutual-rate"'));
+      assert.ok(analyticsHtml.includes('50%'));
+
+      const photosHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AdminPhotoModerationTab, {
+            members: sampleMembers,
+            currentUid: 'mod-1',
+            currentEmail: 'mod@parinay.example',
+            onToast: () => {},
+          })
+        )
+      );
+      assert.ok(photosHtml.includes('data-testid="admin-photo-card-member-a"'));
+      assert.ok(photosHtml.includes('data-testid="admin-photo-approve-member-a"'));
+      assert.ok(photosHtml.includes('data-testid="admin-photo-reject-member-a"'));
+
+      const masterHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AdminMasterDataTab, {
+            items: sampleMasterItems,
+            isFullAdmin: true,
+            currentUid: 'admin-1',
+            currentEmail: 'admin@parinay.example',
+            onToast: () => {},
+          })
+        )
+      );
+      assert.ok(masterHtml.includes('data-testid="admin-master-row-md_city_udaipur"'));
+      assert.ok(masterHtml.includes('Udaipur'));
+
+      const conciergeHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AdminConciergeTab, {
+            members: sampleMembers,
+            introductions: sampleIntros,
+            isFullAdmin: true,
+            currentUid: 'admin-1',
+            currentEmail: 'admin@parinay.example',
+            onToast: () => {},
+          })
+        )
+      );
+      assert.ok(conciergeHtml.includes('data-testid="admin-concierge-item-intro_1"'));
+      assert.ok(conciergeHtml.includes('Aarav Member'));
+      assert.ok(conciergeHtml.includes('Diya Member'));
+
+      const logsHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(AdminAuditLogsTab, {
+            logs: sampleLogs,
+            members: sampleMembers,
+          })
+        )
+      );
+      assert.ok(logsHtml.includes('data-testid="admin-audit-row-log_1"'));
+      assert.ok(logsHtml.includes('concierge introduce'));
+      assert.ok(logsHtml.includes('admin@parinay.example'));
+    });
+
+    it('prevents superadmin from changing their own role before any Firestore write', async () => {
+      const selfSuperadmin = makeSampleAdminMember({
+        uid: 'super-1',
+        role: 'superadmin',
+      });
+      await assert.rejects(
+        () =>
+          updateAdminMemberRole({
+            targetMember: selfSuperadmin,
+            role: 'member',
+            adminUid: 'super-1',
+            adminEmail: 'super@parinay.example',
+          }),
+        /cannot change your own staff role/i
+      );
     });
   });
 });
